@@ -398,4 +398,32 @@ An expected output of `<IGNORE>` only asserts that parsing doesn't fail, as in c
   - V8: 187 → 209 MB/s, measured against the pre-regression baseline;
   - JavaScriptCore: 250 → 291 MB/s.
 - This helps both engines, and no engine regresses (rule: flag anything that regresses one engine by more than 5%).
-- `escapeHref` still uses a `charCodeAt` loop and is a candidate for the same treatment in phase 9.
+- `escapeHref` got the same treatment in phase 9 (R3).
+
+### R2. Phase 9 method and rules
+- **Tools:** `bench/profile/run.ts` loops parse, render or e2e over the corpus. It's profiled with `bun --cpu-prof` and `bun run profile:node` (V8 `--cpu-prof`), and summarized by `bench/profile/summarize.ts`. V8 allocation was sampled through the inspector with collected objects included (`--heap-prof` alone only shows survivors). GC pauses come from `--trace-gc`.
+- **Acceptance:** each change had to keep 1002/1002 spec examples and every test passing, and not slow either engine by more than 5%.
+- **Comparison:** suspect shapes were checked head-to-head against the committed phase-8 tree (a git worktree) in one process, so machine load cancels out.
+- **Rejected:** two changes regressed, so they were reverted or reworked.
+  - An `indexOf` jump in the closing-backtick scan made dense backtick input about 20% slower on both engines (the call costs more than the 1-character gaps it skips). An 8-character inline scan before `indexOf` was still slower, so the plain loop stays.
+  - Truncating the inline scratch stack with `length = from` made V8 trim and regrow the array's backing store per table cell: Node −8% on wide tables while Bun was +23%. An explicit length counter fixed it (R5).
+
+### R3. Native scans where V8 sees mixed string representations (special case)
+- `escapeHref` finds the first unsafe character with `search(/[^…safe…]/)` instead of a `charCodeAt` loop, for the R1 reason: URLs arrive as sliced, cons and flat strings. Node `toHtml` on the corpus: about 176 → 209 MB/s. Bun is unchanged.
+
+### R4. Parse fast paths (special cases)
+- **NUL:** `withNulMode` checks the source for NUL once per parse. When there is none, `replaceNul` returns its input without scanning. Nested parses restore the outer mode.
+- **References:** `[text]` reference lookup is skipped when the document has no definitions.
+- **Task markers:** they're scanned on the source line, without joining the paragraph.
+- **Leaf text reuse:** the `LeafText` built while extracting definitions is cached on the block (`BlockState.leaf`) and reused by the tree builder.
+- **Labels:** `normalizeLabel` has an ASCII path (no leading, trailing or repeated whitespace) that is a single `toUpperCase`.
+- **Values:** contiguous code and HTML block values are one `slice`.
+- **Text runs:** adjacent plain-text tokens are kept as one source range and sliced once, instead of concatenated piece by piece.
+
+### R5. Allocation shape (V8-driven, neutral or better on JavaScriptCore)
+- **Measurement:** V8 spent about 17% of parse time in GC, mostly scavenges copying the blocks and nodes of the document being parsed.
+- **Inline `children`:** these arrays are exact-size. Every open level pushes onto one shared scratch stack that never shrinks, and a closing level slices its children off and clears its slots, so finished trees aren't retained. Before, each array started as `[]`, and V8's first `push` allocates 17 slots. Text-directive records get their final array and index when the level closes.
+- **Leaf lines:** the first line triple is an array literal, not `[]` plus `push`.
+- **`BlockState`:** 38 fields → 20. The 10 booleans share a bit field and the kind-specific integers share four slots (`i0`–`i3`), both behind accessors, so call sites are unchanged. Every overlapping field is only read after its kind is known; the overlaps are listed in `state.ts`.
+- **Allocation:** 18.2× → 15.9× the input size on the corpus under V8.
+- **GC share of Node parse:** 16.9% → 14.1%.
