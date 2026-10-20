@@ -7,13 +7,22 @@
 // - `start`/`end` are UTF-16 offsets into the original source string (`end` exclusive).
 //   Line/column is computed lazily (see position.ts) and never stored.
 // - Block and inline nodes are separate unions; `children` is typed precisely.
-// - Absent strings are `""`, never `null`/`undefined` (e.g. `link.title`, `code.info`).
+// - Absent strings are `""` (e.g. `link.title`, `code.info`). `null` appears only where it
+//   carries meaning (`list.startNumber` of bullet lists, `link.label` of non-references).
 //
 // The node maps are interfaces so extensions can add node types by declaration merging:
 //
 //   declare module "markdown-parser" {
 //     interface InlineNodeMap { mark: Mark }
 //   }
+//
+// Augmentations are global to the program: once any module augments a map, every `Inline`
+// (or `Block`) in the program includes the new type, whether or not that parser instance
+// registered the extension.
+//
+// Annotations: only directives carry a `data` field (filled by the directive registry). To
+// annotate other nodes, use a `WeakMap<Node, T>` keyed by node, or compute it in a render
+// callback from `ctx`; don't add fields to nodes (that changes their shape).
 
 // ---------------------------------------------------------------------------
 // Block nodes
@@ -24,7 +33,10 @@ export interface Root {
   end: number;
   /** The exact string that was parsed. */
   source: string;
-  /** Link reference definitions by normalized label (first definition wins). */
+  /**
+   * Link reference definitions by normalized label. Duplicates stay in the tree as
+   * `definition` nodes; the first one in document order wins here.
+   */
   definitions: Map<string, Definition>;
   /** Footnote definitions by normalized label (first definition wins). */
   footnotes: Map<string, FootnoteDefinition>;
@@ -65,8 +77,8 @@ export interface List {
   start: number;
   end: number;
   ordered: boolean;
-  /** Start number of an ordered list; 1 for bullet lists. */
-  startNumber: number;
+  /** Start number of an ordered list; `null` for bullet lists. */
+  startNumber: number | null;
   /** Tight lists render their items' paragraphs without `<p>`. */
   tight: boolean;
   children: ListItem[];
@@ -149,7 +161,7 @@ export interface FootnoteDefinition {
   children: Block[];
 }
 
-export interface LeafDirective {
+export interface LeafDirective<Data = unknown> {
   type: "leafDirective";
   start: number;
   end: number;
@@ -157,12 +169,15 @@ export interface LeafDirective {
   attributes: Record<string, string>;
   /** Inline content of `[label]`; empty when absent. */
   label: Inline[];
-  /** Data attached post-parse (schema-coerced attributes, transforms); `null` by default. */
-  data: Record<string, unknown> | null;
+  /**
+   * Data attached post-parse by the directive registry (schema-coerced attributes, transform
+   * results). `null` when no registered directive matched.
+   */
+  data: Data;
   children: [];
 }
 
-export interface ContainerDirective {
+export interface ContainerDirective<Data = unknown> {
   type: "containerDirective";
   start: number;
   end: number;
@@ -172,7 +187,7 @@ export interface ContainerDirective {
   name: string;
   attributes: Record<string, string>;
   label: Inline[];
-  data: Record<string, unknown> | null;
+  data: Data;
   children: Block[];
 }
 
@@ -240,8 +255,11 @@ export interface Link {
   /** Resolved destination (references are resolved at parse time). */
   url: string;
   title: string;
-  /** Normalized definition label for reference kinds; `""` otherwise. */
-  reference: string;
+  /**
+   * Normalized label of the definition used, for `full`/`collapsed`/`shortcut`; `null`
+   * otherwise. Look the definition up with `root.definitions.get(label)`.
+   */
+  label: string | null;
   children: Inline[];
 }
 
@@ -252,7 +270,7 @@ export interface Image {
   kind: LinkKind;
   url: string;
   title: string;
-  reference: string;
+  label: string | null;
   /** The image description (alt text) as inline content. */
   children: Inline[];
 }
@@ -276,14 +294,14 @@ export interface FootnoteReference {
   occurrence: number;
 }
 
-export interface TextDirective {
+export interface TextDirective<Data = unknown> {
   type: "textDirective";
   start: number;
   end: number;
   name: string;
   attributes: Record<string, string>;
   label: Inline[];
-  data: Record<string, unknown> | null;
+  data: Data;
   children: [];
 }
 
@@ -344,7 +362,10 @@ export type NodeMap = BlockNodeMap & StructuralNodeMap & InlineNodeMap;
 export type Node = NodeMap[keyof NodeMap];
 export type NodeType = keyof NodeMap;
 export type NodeOf<K extends NodeType> = NodeMap[K];
-export type DirectiveNode = TextDirective | LeafDirective | ContainerDirective;
+export type DirectiveNode<Data = unknown> =
+  | TextDirective<Data>
+  | LeafDirective<Data>
+  | ContainerDirective<Data>;
 /** Nodes with a `children` array. */
 export type Parent = Extract<Node, { children: unknown[] }>;
 
@@ -383,7 +404,7 @@ export function list(
   start: number,
   end: number,
   ordered: boolean,
-  startNumber: number,
+  startNumber: number | null,
   tight: boolean,
   children: ListItem[],
 ): List {
@@ -516,10 +537,10 @@ export function link(
   kind: LinkKind,
   url: string,
   title: string,
-  reference: string,
+  label: string | null,
   children: Inline[],
 ): Link {
-  return { type: "link", start, end, kind, url, title, reference, children };
+  return { type: "link", start, end, kind, url, title, label, children };
 }
 
 export function image(
@@ -528,10 +549,10 @@ export function image(
   kind: LinkKind,
   url: string,
   title: string,
-  reference: string,
+  label: string | null,
   children: Inline[],
 ): Image {
-  return { type: "image", start, end, kind, url, title, reference, children };
+  return { type: "image", start, end, kind, url, title, label, children };
 }
 
 export function htmlInline(start: number, end: number, value: string): HtmlInline {

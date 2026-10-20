@@ -74,18 +74,22 @@ parse(":smile:");                    // text ":smile:"
 
 ## AST
 
-### A1. Shapes (level 1)
+### A1. Shapes (level 1; reviewed and approved with changes after phase 1)
 - **Field order.** Every node has `type, start, end`, then its own fields, then `children` if it has any. One factory per type in `src/ast.ts` builds it. `test/invariants.test.ts` snapshots the key order and checks that every node in every spec example matches it.
-- **No optional fields.** Absent strings are `""`; `title`, `info` and `reference` all follow this.
-- **List start number.** `list.startNumber` holds an ordered list's start number, because `start` is the offset.
+- **No optional fields.** Absent strings are `""` (`title`, `info`). `null` is used only where it carries meaning:
+  - `list.startNumber` is `null` for bullet lists. The field is still always present, and `start` is the offset.
+  - `link.label` / `image.label` is `null` for non-reference links.
 - **Directive children.** `textDirective` and `leafDirective` always have `children: []`; their content is `label`. That keeps the field set identical across the three directive types.
-- **`data`.** Directive nodes have a `data` field, `null` until the post-parse directive registry fills it with coerced attributes or transform annotations. Other nodes have no `data`. The registry is the only producer, and adding the field everywhere would waste memory.
+- **Directive data.** Directive types are generic over their data: `TextDirective<Data = unknown>`, `LeafDirective<Data>`, `ContainerDirective<Data>`, `DirectiveNode<Data>`.
+  - `data` is `null` until the post-parse directive registry fills it.
+  - Render callbacks of registered directives receive `data` typed from their attribute schema.
+- **Annotating other nodes.** Nodes other than directives have no `data` field. Use a `WeakMap<Node, T>` or compute the value from `ctx` in a render callback; never add fields to nodes, because that changes their shape.
+- **Extension node types.** These come from declaration merging into `BlockNodeMap` / `InlineNodeMap`. Augmentations are global to the program: once any module augments a map, every `Inline`/`Block` in the program includes the new type.
 
-### A2. References resolve at parse time (level 6)
-- `link` and `image` carry the final `url` and `title`.
-  - `kind` records the syntax used: `inline`, `full`, `collapsed`, `shortcut`, `autolink` or `literal`.
-  - `reference` holds the normalized label for reference kinds.
-- `definition` nodes stay in the tree where they were written, and `toHtml` renders them as nothing. `root.definitions` is the lookup map, where the first definition of a label wins.
+### A2. References resolve at parse time (level 1)
+- `link` and `image` carry the final `url` and `title`. `kind` records the syntax used: `inline`, `full`, `collapsed`, `shortcut`, `autolink` or `literal`.
+- For `full`/`collapsed`/`shortcut`, `label` is the normalized label of the definition used; otherwise it is `null`. The label keeps future serialization and definition lookups possible.
+- `definition` nodes stay in the tree where they were written, duplicates included, and `toHtml` renders them as nothing. In `root.definitions`, the first definition of a label in document order wins.
 
 ## Tooling
 

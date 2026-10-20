@@ -11,7 +11,7 @@ function sample(): ast.Root {
       ast.text(0, 6, "Hello "),
       ast.emphasis(6, 13, [ast.text(7, 12, "world")]),
     ]),
-    ast.list(15, 23, false, 1, true, [
+    ast.list(15, 23, false, null, true, [
       ast.listItem(15, 18, null, [ast.paragraph(17, 18, [ast.text(17, 18, "a")])]),
       ast.listItem(19, 22, null, [ast.paragraph(21, 22, [ast.text(21, 22, "b")])]),
     ]),
