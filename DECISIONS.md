@@ -1,0 +1,99 @@
+# Decisions
+
+How ambiguity is resolved, highest authority first:
+1. the project brief;
+2. GFM `spec.txt`;
+3. cmark-gfm `extensions.txt`;
+4. micromark-extension-directive (what parses, not AST shape);
+5. github.com rendering;
+6. judgment.
+
+Each entry names the level that decided it. Level-1 entries come from the brief or from questions answered by the project owner.
+
+## Directives
+
+### D1. A text directive can't start right after a letter or digit (level 1)
+- Under micromark-extension-directive 4.0.0, only a preceding `:` blocks a text directive, and names may start with any non-punctuation, non-whitespace character. That turns spec.txt example 617, `<m:abc>`, into `&lt;m<span …>&gt;` instead of `<p>&lt;m:abc&gt;</p>`.
+- The project owner chose this rule: by default (`textDirectives: "strict"`), `:` can't open a text directive when the previous character is a Unicode letter or number (L*, N*).
+
+| Input | Default | `textDirectives: "reference"` (exact micromark) |
+|---|---|---|
+| `<m:abc>` | `&lt;m:abc&gt;` | `&lt;m` + directive `abc` + `&gt;` |
+| `10:30` | literal | `10` + directive `30` |
+| `see :abbr[HTML]` | directive | directive |
+| `(:icon)` | directive | directive |
+
+- No other spec.txt or extensions.txt example has a directive-like colon outside HTML, autolinks or link destinations. This was checked by scanning all 702 examples.
+
+### D2. Directive names (level 4)
+Names follow micromark-util-character's `unicodePunctuation`, which covers ASCII punctuation, P* and S*:
+- The first character must not be punctuation, whitespace or a line ending. Digits are allowed: `::1d` is a leaf directive.
+- Later characters may be anything except whitespace and punctuation, with `-` and `_` allowed.
+- A name may not end in `-` or `_`.
+
+### D3. `:name:` is not a directive (levels 1 and 4)
+- A text directive name directly followed by `:` is rejected. This matches micromark's `afterName` check, so `:smile:` stays literal text by default.
+
+## Emoji
+
+### E1. The emoji option takes the table, not `true` (level 6, flagged for review)
+- The brief asks for both `emoji: true` and a shortcode table in a separate, tree-shakeable module. A parser that maps `true` to a statically imported table always bundles the table, so the two requirements can't both hold.
+- The option is therefore `emoji?: false | EmojiTable`:
+
+```ts
+import { gemoji } from "markdown-parser/emoji";
+parse(":smile:", { emoji: gemoji }); // emoji node, value "😄"
+parse(":smile:");                    // text ":smile:"
+```
+
+## HTML output
+
+### H1. Nested `strong` renders as one `<strong>` (level 2)
+- spec.txt (cmark-gfm) expects `****foo****` → `<p><strong>foo</strong></p>`.
+- The AST keeps both `strong` nodes, as the delimiter algorithm produces them. `toHtml` renders a `strong` whose parent is a `strong` without tags, like cmark-gfm's HTML renderer.
+
+### H2. Task list markup (level 2 over 3)
+- spec.txt writes `<input disabled="" type="checkbox">`, and extensions.txt writes `<input type="checkbox" disabled="" />`. They're equal after normalization, which sorts attributes and drops `/`.
+- We emit cmark-gfm's actual output: `<input type="checkbox" disabled="" /> `, followed by a space and then the item content.
+
+### H3. Alerts (levels 5 and 6)
+- GitHub's structure, minus `dir="auto"`:
+
+```html
+<div class="markdown-alert markdown-alert-note">
+<p class="markdown-alert-title">Note</p>
+<p>…</p>
+</div>
+```
+
+- GitHub also puts an Octicon `<svg>` in the title. We leave it out by default, so the output stays small and asset-free; an option to add icons comes with phase 5.
+
+### H4. URLs aren't sanitized by default (level 2)
+- spec.txt expects raw HTML and every URL passed through. That matches cmark-gfm's `--unsafe` mode, which its spec runner uses. cmark's `scan_dangerous_url` filtering would break spec examples.
+- `toHtml` therefore renders like `--unsafe`, plus the GFM tagfilter, which is on by default. A safe mode can be added as an option later.
+
+## AST
+
+### A1. Shapes (level 1)
+- **Field order.** Every node has `type, start, end`, then its own fields, then `children` if it has any. One factory per type in `src/ast.ts` builds it. `test/invariants.test.ts` snapshots the key order and checks that every node in every spec example matches it.
+- **No optional fields.** Absent strings are `""`; `title`, `info` and `reference` all follow this.
+- **List start number.** `list.startNumber` holds an ordered list's start number, because `start` is the offset.
+- **Directive children.** `textDirective` and `leafDirective` always have `children: []`; their content is `label`. That keeps the field set identical across the three directive types.
+- **`data`.** Directive nodes have a `data` field, `null` until the post-parse directive registry fills it with coerced attributes or transform annotations. Other nodes have no `data`. The registry is the only producer, and adding the field everywhere would waste memory.
+
+### A2. References resolve at parse time (level 6)
+- `link` and `image` carry the final `url` and `title`.
+  - `kind` records the syntax used: `inline`, `full`, `collapsed`, `shortcut`, `autolink` or `literal`.
+  - `reference` holds the normalized label for reference kinds.
+- `definition` nodes stay in the tree where they were written, and `toHtml` renders them as nothing. `root.definitions` is the lookup map, where the first definition of a label wins.
+
+## Tooling
+
+### T1. HTML normalization is a port of cmark's `normalize.py` (level 2 tooling)
+- `test/harness/normalize.ts` ports `normalize.py` and the parts of Python's `html.parser` it relies on.
+- It matches Python on 1395 of 1404 inputs (every spec.txt/extensions.txt expected output and markdown input). The 9 differences are HTML5 parsing changes in Python 3.14's `HTMLParser`: `<!-->`, bogus `<!ELEMENT>` comments, and RCDATA for `<title>`/`<textarea>`. Our port follows the older `HTMLParser` behaviour that `normalize.py` was written against.
+- Both sides of each comparison go through the same normalizer.
+
+### T2. Spec ratchet
+- `test/spec-baseline.json` lists every example that has passed. `bun test` fails if one of them regresses; examples not in the baseline are reported as `todo`.
+- `bun run scoreboard --update` refreshes the baseline and `SCOREBOARD.md`.
