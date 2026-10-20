@@ -91,6 +91,29 @@ parse(":smile:");                    // text ":smile:"
 - For `full`/`collapsed`/`shortcut`, `label` is the normalized label of the definition used; otherwise it is `null`. The label keeps future serialization and definition lookups possible.
 - `definition` nodes stay in the tree where they were written, duplicates included, and `toHtml` renders them as nothing. In `root.definitions`, the first definition of a label in document order wins.
 
+### A3. `code.value` and `htmlBlock.value` end each line with a newline (level 2)
+Values keep cmark's content model: every line ends with `\n`. This keeps distinct inputs distinct:
+- an empty fenced block has value `""`;
+- a fenced block holding one empty line has value `"\n"`;
+- `    code` has value `"code\n"`.
+
+The HTML output relies on this, and it matches spec.txt exactly.
+
+## Parsing
+
+### P1. Escapes and entities are decoded in one pass (level 2)
+- Destinations, titles and info strings decode backslash escapes and character references left to right in a single pass, so an escaped `&` never starts a reference: `\&amp;` decodes to the literal text `&amp;`.
+- That's how the spec words it: "backslash escapes work in … link URLs …". commonmark.js does the same.
+- cmark decodes in two passes (entities, then backslashes). No spec example tells the two apart.
+
+### P2. cmark-gfm's resource limits (level 6)
+We mirror the limits of the spec's reference implementation. None of them changes any spec example, and they bound the cost of pathological input:
+- link labels: at most 1000 characters;
+- link destinations: at most 32 nested parentheses;
+- code fence length: counted up to 255;
+- list items: at most 100 container starts on one line (`MAX_LIST_DEPTH`);
+- ordered list numbers: at most 9 digits. This one comes from the spec itself.
+
 ## Tooling
 
 ### T1. HTML normalization is a port of cmark's `normalize.py` (level 2 tooling)
@@ -101,3 +124,16 @@ parse(":smile:");                    // text ":smile:"
 ### T2. Spec ratchet
 - `test/spec-baseline.json` lists every example that has passed. `bun test` fails if one of them regresses; examples not in the baseline are reported as `todo`.
 - `bun run scoreboard --update` refreshes the baseline and `SCOREBOARD.md`.
+
+### T3. Spec examples run with the options cmark-gfm's runner uses (level 2 tooling)
+cmark-gfm's `spec_tests.py` enables only the extensions named on an example's fence, such as `example autolink` or `example tagfilter`. Untagged spec.txt examples are therefore plain CommonMark, and several of them conflict with GFM extensions:
+- `<script>` HTML blocks would be tag-filtered;
+- `< http://foo.bar >` would become an extended autolink.
+
+The harness (`test/harness/run.ts`) does the same:
+- **spec.txt:** only the tagged extensions are enabled. GFM features are toggled through `ParseOptions.gfm`; the tagfilter is `toHtml`'s `tagfilter` option.
+- **`disabled` examples:** cmark-gfm skips these two task-list examples. We run them with task lists enabled.
+- **extensions.txt:** all GFM extensions are enabled.
+- **Our spec files:** library defaults.
+
+Library defaults stay "all GFM on". Directives stay enabled in every run; D1 keeps them from conflicting with spec.txt.
