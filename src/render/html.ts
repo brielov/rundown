@@ -266,7 +266,8 @@ export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> 
       const row = ctx.parent;
       const table = ctx.parents[ctx.parents.length - 2];
       const tag = row !== null && row.type === "tableRow" && row.head ? "th" : "td";
-      const align = table !== undefined && table.type === "table" ? table.align[ctx.index] : null;
+      const align =
+        table !== undefined && table.type === "table" ? (table.align[ctx.index] ?? null) : null;
       const open = align ? `<${tag} align="${align}">` : `<${tag}>`;
       return `${open}${join(children)}</${tag}>\n`;
     },

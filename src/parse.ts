@@ -1,5 +1,7 @@
-// Parser entry points. Phase 1 stub: produces an empty tree.
-import { root, type Root } from "./ast.ts";
+// Parser entry points.
+import type { Root } from "./ast.ts";
+import { buildTree } from "./block/build.ts";
+import { BlockParser } from "./block/parser.ts";
 import type { Diagnostic, ParseOptions } from "./options.ts";
 
 export interface ParseResult {
@@ -15,7 +17,9 @@ export function createParser(options: ParseOptions = {}): Parser {
   void options;
   return {
     parse(src: string): ParseResult {
-      return { tree: root(src, []), diagnostics: [] };
+      const blocks = new BlockParser(src);
+      blocks.parse();
+      return { tree: buildTree(blocks), diagnostics: [] };
     },
   };
 }

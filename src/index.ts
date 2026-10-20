@@ -1,5 +1,5 @@
 export * from "./ast.ts";
-export type { Diagnostic, EmojiTable, ParseOptions } from "./options.ts";
+export type { Diagnostic, EmojiTable, GfmOptions, ParseOptions } from "./options.ts";
 export { createParser, parse, type ParseResult, type Parser } from "./parse.ts";
 export { LineIndex, lineIndex, pointAt, type Point } from "./position.ts";
 export {
