@@ -16,6 +16,7 @@ import {
   type RenderContext,
   type Renderer,
 } from "./render.ts";
+import { createStringRenderer, join } from "./string.ts";
 
 export interface HtmlOptions {
   /** GFM's disallowed raw HTML filter (`<script>` → `&lt;script>` etc.). Default `true`. */
@@ -28,6 +29,8 @@ export interface HtmlOptions {
   directives?: Record<string, DirectiveCallback<string>>;
   /** Fallback for directives without an entry in `directives`. */
   unknownDirective?: DirectiveCallback<string>;
+  /** Syntax extensions whose `html` callbacks render their node types (before `nodes`). */
+  extensions?: readonly { readonly html?: NodeCallbacks<string> }[];
 }
 
 // ---------------------------------------------------------------------------
@@ -79,17 +82,11 @@ export function filterTags(html: string): string {
 // ---------------------------------------------------------------------------
 // Helpers
 
-function join(children: string[]): string {
-  const n = children.length;
-  if (n === 0) return "";
-  if (n === 1) return children[0]!;
-  let s = children[0]!;
-  for (let i = 1; i < n; i++) s += children[i]!;
-  return s;
-}
-
 /** Plain-text rendering of inline content, for `alt` attributes (cmark's "plain" mode). */
-export function plainText(nodes: readonly Inline[]): string {
+export function plainText(
+  nodes: readonly Inline[],
+  escape: (s: string) => string = escapeHtml,
+): string {
   let out = "";
   const stack: (readonly Node[])[] = [nodes];
   const pos: number[] = [0];
@@ -109,7 +106,7 @@ export function plainText(nodes: readonly Inline[]): string {
       case "inlineCode":
       case "htmlInline":
       case "emoji":
-        out += escapeHtml(n.value);
+        out += escape(n.value);
         break;
       case "break":
         out += " ";
@@ -358,13 +355,17 @@ export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> 
     },
   };
 
-  return {
-    text: (value) => escapeHtml(value),
-    fragment: join,
-    nodes: { ...defaults, ...options.nodes } as NodeCallbacks<string>,
+  return createStringRenderer({
+    text: escapeHtml,
+    nodes: Object.assign(
+      {},
+      defaults,
+      ...(options.extensions ?? []).map((e) => e.html ?? {}),
+      options.nodes,
+    ),
     directives: options.directives,
     unknownDirective: options.unknownDirective,
-  };
+  });
 }
 
 let defaultRenderer: Renderer<string> | null = null;

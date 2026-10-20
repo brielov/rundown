@@ -1,7 +1,55 @@
 export * from "./ast.ts";
 export type { Diagnostic, EmojiTable, GfmOptions, ParseOptions } from "./options.ts";
-export { createParser, parse, type ParseResult, type Parser } from "./parse.ts";
+export {
+  createParser,
+  parse,
+  type DirectiveRenderers,
+  type ParseResult,
+  type Parser,
+  type ParserConfig,
+} from "./parse.ts";
 export { LineIndex, lineIndex, pointAt, type Point } from "./position.ts";
+
+// Directive registry and attribute schemas.
+export {
+  defineDirective,
+  type DirectiveKind,
+  type DirectiveNodeOfKind,
+  type DirectiveSpec,
+  type DirectiveSpecs,
+  type RegisteredNode,
+  type TransformContext,
+  type TransformResult,
+  type UnknownDirectives,
+} from "./directives/registry.ts";
+export {
+  boolean,
+  custom,
+  integer,
+  number,
+  oneOf,
+  optional,
+  string,
+  withDefault,
+  type AttributeSchema,
+  type AttributeSchemas,
+  type Coerced,
+  type DataOf,
+  type Infer,
+} from "./directives/schema.ts";
+
+// Syntax extensions.
+export type {
+  BlockContinue,
+  BlockExtension,
+  BlockLine,
+  BuiltinInline,
+  FinishedBlock,
+  InlineContext,
+  InlineExtension,
+} from "./extension.ts";
+
+// Rendering.
 export {
   render,
   type DirectiveCallback,
@@ -10,6 +58,16 @@ export {
   type RenderContext,
   type Renderer,
 } from "./render/render.ts";
+export { createStringRenderer, type StringRendererOptions } from "./render/string.ts";
 export { createHtmlRenderer, filterTags, toHtml, type HtmlOptions } from "./render/html.ts";
+export { toText } from "./render/text.ts";
+export {
+  createElementRenderer,
+  toElements,
+  type Element,
+  type ElementChild,
+  type ElementOutput,
+  type Props,
+} from "./render/element.ts";
 export { escapeHref, escapeHtml } from "./render/escape.ts";
 export { normalizeLabel } from "./util/normalize.ts";
