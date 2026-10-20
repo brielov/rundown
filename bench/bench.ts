@@ -13,7 +13,7 @@ import { micromark } from "micromark";
 import { gfm, gfmHtml } from "micromark-extension-gfm";
 import { bench, group, run } from "mitata";
 
-import { parse, toHtml } from "../src/index.ts";
+import { createParser, parse, toElements, toHtml, toText } from "../src/index.ts";
 import { directHtml } from "./direct-html.ts";
 import { PATHOLOGICAL } from "./pathological.ts";
 
@@ -37,6 +37,8 @@ const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 const corpusBytes = corpus.reduce((n, s) => n + bytes(s), 0);
 
 const md = new MarkdownIt({ html: true, linkify: true });
+// A registry that has to visit every directive (cost of the post-parse pass).
+const registryParser = createParser({ directives: { note: {} }, unknownDirectives: "error" });
 const bunMarkdown = isBun
   ? (globalThis as unknown as { Bun: { markdown: { html(s: string, o?: object): string } } }).Bun
       .markdown
@@ -96,6 +98,12 @@ if (mode === "all" || mode === "parse") {
       );
       add(
         `parse · ${input.group}`,
+        "ours (with a directive registry)",
+        input.bytes,
+        each(input, (s) => registryParser.parse(s)),
+      );
+      add(
+        `parse · ${input.group}`,
         "markdown-it",
         input.bytes,
         each(input, (s) => md.parse(s, {})),
@@ -119,6 +127,12 @@ if (mode === "all" || mode === "render") {
     group(`render · ${input.group}`, () => {
       add(`render · ${input.group}`, "ours (toHtml)", input.bytes, () => {
         for (const t of ourTrees) toHtml(t);
+      });
+      add(`render · ${input.group}`, "ours (toText)", input.bytes, () => {
+        for (const t of ourTrees) toText(t);
+      });
+      add(`render · ${input.group}`, "ours (toElements)", input.bytes, () => {
+        for (const t of ourTrees) toElements(t);
       });
       add(`render · ${input.group}`, "ours (direct walker baseline)", input.bytes, () => {
         for (const t of ourTrees) directHtml(t);
