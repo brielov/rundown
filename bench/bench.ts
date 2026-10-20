@@ -14,6 +14,7 @@ import { gfm, gfmHtml } from "micromark-extension-gfm";
 import { bench, group, run } from "mitata";
 
 import { parse, toHtml } from "../src/index.ts";
+import { directHtml } from "./direct-html.ts";
 import { PATHOLOGICAL } from "./pathological.ts";
 
 const args = process.argv.slice(2);
@@ -118,6 +119,9 @@ if (mode === "all" || mode === "render") {
     group(`render · ${input.group}`, () => {
       add(`render · ${input.group}`, "ours (toHtml)", input.bytes, () => {
         for (const t of ourTrees) toHtml(t);
+      });
+      add(`render · ${input.group}`, "ours (direct walker baseline)", input.bytes, () => {
+        for (const t of ourTrees) directHtml(t);
       });
       add(`render · ${input.group}`, "markdown-it", input.bytes, () => {
         for (const t of mdTokens) md.renderer.render(t, md.options, {});
