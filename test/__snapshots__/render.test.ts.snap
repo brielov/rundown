@@ -1,0 +1,48 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`render generic over the output type 1`] = `
+{
+  "children": [
+    {
+      "children": [
+        "Hello ",
+        {
+          "children": [
+            "world",
+          ],
+          "tag": "em",
+        },
+      ],
+      "tag": "p",
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                "a",
+              ],
+              "tag": "p",
+            },
+          ],
+          "tag": "#fragment",
+        },
+        {
+          "children": [
+            {
+              "children": [
+                "b",
+              ],
+              "tag": "p",
+            },
+          ],
+          "tag": "#fragment",
+        },
+      ],
+      "tag": "#fragment",
+    },
+  ],
+  "tag": "#fragment",
+}
+`;
