@@ -1332,3 +1332,213 @@ Phase 1 numbers measure a **stub parser**: `parse` returns an empty tree. They a
 | pathological :: table with many columns · markdown-it | 35.081 ms | 28.5 | 1.7 | 31.1 MB |
 | pathological :: NUL characters · ours | 0.536 ms | 1865.3 | 37.3 | 701 KB |
 | pathological :: NUL characters · markdown-it | 0.515 ms | 1941.0 | 38.8 | 686 KB |
+
+> **Phase 8 note:** in the full suite below, Bun end to end measured 53 MB/s. Two side-by-side `--mode e2e` runs on a quiet machine (load about 1.3) gave phase 6 at 60.7 and 61.0 MB/s and phase 8 at 61.5 and 59.9 MB/s, so there's no regression since phase 6; the difference is run-to-run variance in the full suite. On Node, "with a directive registry" coming out faster than plain parsing is a benchmark-order effect, to look into in phase 9.
+
+## Phase 8 (fuzzing, hardening) — Bun 1.4.3 (JavaScriptCore) — 2026-10-20
+
+| Benchmark | avg | ops/s | MB/s | heap/op |
+|---|---:|---:|---:|---:|
+| parse · corpus (24 files) :: ours | 16.111 ms | 62.1 | 74.1 | 6.1 MB |
+| parse · corpus (24 files) :: ours (with a directive registry) | 16.097 ms | 62.1 | 74.1 | 5.0 MB |
+| parse · corpus (24 files) :: markdown-it | 58.882 ms | 17.0 | 20.3 | 24.1 MB |
+| parse · corpus (24 files) :: marked (lexer) | 92.204 ms | 10.8 | 12.9 | 24.2 MB |
+| parse · large (1.19 MB) :: ours | 18.286 ms | 54.7 | 65.2 | 6.1 MB |
+| parse · large (1.19 MB) :: ours (with a directive registry) | 18.248 ms | 54.8 | 65.4 | 5.8 MB |
+| parse · large (1.19 MB) :: markdown-it | 63.624 ms | 15.7 | 18.8 | 19.9 MB |
+| parse · large (1.19 MB) :: marked (lexer) | 93.250 ms | 10.7 | 12.8 | 22.2 MB |
+| render · corpus (24 files) :: ours (toHtml) | 4.314 ms | 231.8 | 276.6 | 1.4 MB |
+| render · corpus (24 files) :: ours (toText) | 3.706 ms | 269.9 | 322.0 | 1.0 MB |
+| render · corpus (24 files) :: ours (toElements) | 3.509 ms | 285.0 | 340.0 | 864 KB |
+| render · corpus (24 files) :: ours (direct walker baseline) | 5.562 ms | 179.8 | 214.5 | 2.2 MB |
+| render · corpus (24 files) :: markdown-it | 5.790 ms | 172.7 | 206.1 | 1.8 MB |
+| render · corpus (24 files) :: marked (parser) | 5.244 ms | 190.7 | 227.5 | 1.8 MB |
+| render · large (1.19 MB) :: ours (toHtml) | 8.467 ms | 118.1 | 140.9 | 2.8 MB |
+| render · large (1.19 MB) :: ours (toText) | 7.350 ms | 136.0 | 162.3 | 2.8 MB |
+| render · large (1.19 MB) :: ours (toElements) | 3.824 ms | 261.5 | 312.1 | 1.2 MB |
+| render · large (1.19 MB) :: ours (direct walker baseline) | 5.552 ms | 180.1 | 214.9 | 2.4 MB |
+| render · large (1.19 MB) :: markdown-it | 6.926 ms | 144.4 | 172.3 | 2.3 MB |
+| render · large (1.19 MB) :: marked (parser) | 5.276 ms | 189.5 | 226.2 | 1.9 MB |
+| e2e · corpus (24 files) :: ours | 22.423 ms | 44.6 | 53.2 | 5.3 MB |
+| e2e · corpus (24 files) :: Bun.markdown (native) | 10.715 ms | 93.3 | 111.3 | 3.0 MB |
+| e2e · corpus (24 files) :: markdown-it | 62.890 ms | 15.9 | 19.0 | 16.5 MB |
+| e2e · corpus (24 files) :: marked | 93.486 ms | 10.7 | 12.8 | 22.9 MB |
+| e2e · corpus (24 files) :: micromark | 796.180 ms | 1.3 | 1.5 | 44.0 MB |
+| e2e · large (1.19 MB) :: ours | 23.357 ms | 42.8 | 51.1 | 9.1 MB |
+| e2e · large (1.19 MB) :: Bun.markdown (native) | 10.340 ms | 96.7 | 115.4 | 3.0 MB |
+| e2e · large (1.19 MB) :: markdown-it | 69.040 ms | 14.5 | 17.3 | 27.0 MB |
+| e2e · large (1.19 MB) :: marked | 97.689 ms | 10.2 | 12.2 | 28.4 MB |
+| e2e · large (1.19 MB) :: micromark | 1120.065 ms | 0.9 | 1.1 | 117.9 MB |
+| pathological :: nested strong emph · ours | 14.441 ms | 69.2 | 9.7 | 11.3 MB |
+| pathological :: nested strong emph · markdown-it | 22.010 ms | 45.4 | 6.4 | 12.4 MB |
+| pathological :: many emph closers, no openers · ours | 2.151 ms | 465.0 | 13.9 | 2.0 MB |
+| pathological :: many emph closers, no openers · markdown-it | 3.875 ms | 258.1 | 7.7 | 1.7 MB |
+| pathological :: many emph openers, no closers · ours | 2.033 ms | 492.0 | 14.8 | 1.8 MB |
+| pathological :: many emph openers, no closers · markdown-it | 3.653 ms | 273.7 | 8.2 | 1.5 MB |
+| pathological :: many * runs · ours | 0.020 ms | 48902.3 | 489.0 | 7 KB |
+| pathological :: many * runs · markdown-it | 0.037 ms | 27395.7 | 274.0 | 8 KB |
+| pathological :: many _ runs · ours | 0.020 ms | 48840.3 | 488.4 | 7 KB |
+| pathological :: many _ runs · markdown-it | 0.034 ms | 29667.0 | 296.7 | 7 KB |
+| pathological :: mismatched openers and closers · ours | 4.586 ms | 218.1 | 8.7 | 4.2 MB |
+| pathological :: mismatched openers and closers · markdown-it | 7.205 ms | 138.8 | 5.6 | 3.5 MB |
+| pathological :: openers and closers multiple of 3 · ours | 2.223 ms | 449.8 | 13.5 | 1.9 MB |
+| pathological :: openers and closers multiple of 3 · markdown-it | 3.881 ms | 257.7 | 7.7 | 1.6 MB |
+| pathological :: link openers and emph closers · ours | 3.704 ms | 270.0 | 10.8 | 3.3 MB |
+| pathological :: link openers and emph closers · markdown-it | 32.033 ms | 31.2 | 1.2 | 5.9 MB |
+| pathological :: many link closers, no openers · ours | 0.071 ms | 14141.4 | 282.8 | 10 KB |
+| pathological :: many link closers, no openers · markdown-it | 0.975 ms | 1025.5 | 20.5 | 441 KB |
+| pathological :: many link openers, no closers · ours | 1.918 ms | 521.3 | 10.4 | 1.6 MB |
+| pathological :: many link openers, no closers · markdown-it | 18.823 ms | 53.1 | 1.1 | 655 KB |
+| pathological :: nested brackets · ours | 1.379 ms | 725.3 | 14.5 | 1.2 MB |
+| pathological :: nested brackets · markdown-it | 11.064 ms | 90.4 | 1.8 | 612 KB |
+| pathological :: unclosed links A · ours | 3.016 ms | 331.6 | 19.9 | 2.2 MB |
+| pathological :: unclosed links A · markdown-it | 5.118 ms | 195.4 | 11.7 | 3.2 MB |
+| pathological :: unclosed links B · ours | 4.191 ms | 238.6 | 11.9 | 2.5 MB |
+| pathological :: unclosed links B · markdown-it | 5.155 ms | 194.0 | 9.7 | 2.6 MB |
+| pathological :: many < · ours | 0.280 ms | 3565.5 | 35.7 | 89 KB |
+| pathological :: many < · markdown-it | 1.216 ms | 822.5 | 8.2 | 502 KB |
+| pathological :: many <a · ours | 0.545 ms | 1833.3 | 55.0 | 170 KB |
+| pathological :: many <a · markdown-it | 1.932 ms | 517.6 | 15.5 | 923 KB |
+| pathological :: unclosed html comments · ours | 0.374 ms | 2672.1 | 106.9 | 50 KB |
+| pathological :: unclosed html comments · markdown-it | 0.047 ms | 21273.0 | 850.9 | 2 KB |
+| pathological :: nested block quotes · ours | 1.932 ms | 517.6 | 10.4 | 812 KB |
+| pathological :: nested block quotes · markdown-it | 0.053 ms | 18709.5 | 374.2 | 4 KB |
+| pathological :: deeply nested lists · ours | 0.203 ms | 4922.4 | 50.7 | 58 KB |
+| pathological :: deeply nested lists · markdown-it | 0.113 ms | 8828.9 | 90.9 | 48 KB |
+| pathological :: backticks · ours | 0.020 ms | 51100.9 | 518.8 | 11 KB |
+| pathological :: backticks · markdown-it | 0.053 ms | 18737.0 | 190.2 | 7 KB |
+| pathological :: many backtick runs · ours | 0.180 ms | 5561.1 | 222.4 | 10 KB |
+| pathological :: many backtick runs · markdown-it | 1.988 ms | 503.1 | 20.1 | 800 KB |
+| pathological :: many references · ours | 8.349 ms | 119.8 | 16.6 | 5.8 MB |
+| pathological :: many references · markdown-it | 17.039 ms | 58.7 | 8.2 | 8.6 MB |
+| pathological :: many colons · ours | 0.104 ms | 9615.2 | 96.2 | 10 KB |
+| pathological :: many colons · markdown-it | 0.823 ms | 1215.7 | 12.2 | 302 KB |
+| pathological :: text directives with unclosed labels · ours | 6.906 ms | 144.8 | 5.8 | 4.5 MB |
+| pathological :: text directives with unclosed labels · markdown-it | 37.152 ms | 26.9 | 1.1 | 1.3 MB |
+| pathological :: text directives with unclosed attributes · ours | 4.305 ms | 232.3 | 13.9 | 2.6 MB |
+| pathological :: text directives with unclosed attributes · markdown-it | 2.948 ms | 339.2 | 20.4 | 1.5 MB |
+| pathological :: nested container directives · ours | 0.707 ms | 1415.2 | 15.4 | 137 KB |
+| pathological :: nested container directives · markdown-it | 0.961 ms | 1040.1 | 11.3 | 386 KB |
+| pathological :: nested container directives (equal fences) · ours | 28.331 ms | 35.3 | 1.8 | 3.4 MB |
+| pathological :: nested container directives (equal fences) · markdown-it | 7.328 ms | 136.5 | 6.8 | 3.2 MB |
+| pathological :: www autolink candidates · ours | 0.276 ms | 3617.6 | 217.1 | 72 KB |
+| pathological :: www autolink candidates · markdown-it | 3.727 ms | 268.3 | 16.1 | 1.7 MB |
+| pathological :: url autolink candidates · ours | 1.477 ms | 677.3 | 61.0 | 1.1 MB |
+| pathological :: url autolink candidates · markdown-it | 18.923 ms | 52.8 | 4.8 | 8.7 MB |
+| pathological :: email candidates · ours | 0.067 ms | 14925.1 | 298.5 | 10 KB |
+| pathological :: email candidates · markdown-it | 2.131 ms | 469.2 | 9.4 | 578 KB |
+| pathological :: long unclosed directive labels · ours | 0.416 ms | 2403.7 | 25.0 | 95 KB |
+| pathological :: long unclosed directive labels · markdown-it | 0.410 ms | 2439.9 | 25.4 | 24 KB |
+| pathological :: unclosed quoted attributes · ours | 0.128 ms | 7837.1 | 313.7 | 12 KB |
+| pathological :: unclosed quoted attributes · markdown-it | 0.115 ms | 8670.2 | 347.1 | 65 KB |
+| pathological :: reference link label scans · ours | 2.492 ms | 401.2 | 16.0 | 1.9 MB |
+| pathological :: reference link label scans · markdown-it | 2.679 ms | 373.3 | 14.9 | 1.7 MB |
+| pathological :: blank lines after a deep list · ours | 15.816 ms | 63.2 | 0.6 | 114 KB |
+| pathological :: blank lines after a deep list · markdown-it | 0.234 ms | 4266.0 | 43.5 | 181 KB |
+| pathological :: table with many columns · ours | 5.650 ms | 177.0 | 10.6 | 2.4 MB |
+| pathological :: table with many columns · markdown-it | 14.690 ms | 68.1 | 4.1 | 8.9 MB |
+| pathological :: NUL characters · ours | 0.221 ms | 4530.6 | 90.6 | 51 KB |
+| pathological :: NUL characters · markdown-it | 0.589 ms | 1696.8 | 33.9 | 82 KB |
+
+## Phase 8 (fuzzing, hardening) — Node 24.21.0 (V8) — 2026-10-20
+
+| Benchmark | avg | ops/s | MB/s | heap/op |
+|---|---:|---:|---:|---:|
+| parse · corpus (24 files) :: ours | 30.121 ms | 33.2 | 39.6 | 17.8 MB |
+| parse · corpus (24 files) :: ours (with a directive registry) | 25.341 ms | 39.5 | 47.1 | 17.5 MB |
+| parse · corpus (24 files) :: markdown-it | 72.005 ms | 13.9 | 16.6 | 11.7 MB |
+| parse · corpus (24 files) :: marked (lexer) | 69.154 ms | 14.5 | 17.3 | 42.5 MB |
+| parse · large (1.19 MB) :: ours | 28.550 ms | 35.0 | 41.8 | 17.6 MB |
+| parse · large (1.19 MB) :: ours (with a directive registry) | 28.624 ms | 34.9 | 41.7 | 17.8 MB |
+| parse · large (1.19 MB) :: markdown-it | 77.795 ms | 12.9 | 15.3 | 16.4 MB |
+| parse · large (1.19 MB) :: marked (lexer) | 69.377 ms | 14.4 | 17.2 | 45.0 MB |
+| render · corpus (24 files) :: ours (toHtml) | 5.906 ms | 169.3 | 202.0 | 7.3 MB |
+| render · corpus (24 files) :: ours (toText) | 3.985 ms | 250.9 | 299.4 | 7.7 MB |
+| render · corpus (24 files) :: ours (toElements) | 2.856 ms | 350.1 | 417.8 | 13.0 MB |
+| render · corpus (24 files) :: ours (direct walker baseline) | 7.876 ms | 127.0 | 151.5 | 5.2 MB |
+| render · corpus (24 files) :: markdown-it | 4.414 ms | 226.6 | 270.3 | 5.9 MB |
+| render · corpus (24 files) :: marked (parser) | 4.130 ms | 242.1 | 288.9 | 4.9 MB |
+| render · large (1.19 MB) :: ours (toHtml) | 5.863 ms | 170.6 | 203.5 | 7.3 MB |
+| render · large (1.19 MB) :: ours (toText) | 4.220 ms | 237.0 | 282.7 | 7.7 MB |
+| render · large (1.19 MB) :: ours (toElements) | 2.936 ms | 340.6 | 406.3 | 13.0 MB |
+| render · large (1.19 MB) :: ours (direct walker baseline) | 7.534 ms | 132.7 | 158.4 | 5.2 MB |
+| render · large (1.19 MB) :: markdown-it | 4.568 ms | 218.9 | 261.2 | 5.9 MB |
+| render · large (1.19 MB) :: marked (parser) | 4.151 ms | 240.9 | 287.5 | 4.9 MB |
+| e2e · corpus (24 files) :: ours | 33.670 ms | 29.7 | 35.4 | 19.3 MB |
+| e2e · corpus (24 files) :: markdown-it | 76.218 ms | 13.1 | 15.7 | 10.9 MB |
+| e2e · corpus (24 files) :: marked | 72.976 ms | 13.7 | 16.3 | 47.4 MB |
+| e2e · corpus (24 files) :: micromark | 1146.792 ms | 0.9 | 1.0 | 181.8 MB |
+| e2e · large (1.19 MB) :: ours | 36.400 ms | 27.5 | 32.8 | 17.1 MB |
+| e2e · large (1.19 MB) :: markdown-it | 83.705 ms | 11.9 | 14.3 | 19.4 MB |
+| e2e · large (1.19 MB) :: marked | 76.185 ms | 13.1 | 15.7 | 19.2 MB |
+| e2e · large (1.19 MB) :: micromark | 1875.356 ms | 0.5 | 0.6 | 208.8 MB |
+| pathological :: nested strong emph · ours | 27.667 ms | 36.1 | 5.1 | 51.4 MB |
+| pathological :: nested strong emph · markdown-it | 45.360 ms | 22.0 | 3.1 | 33.4 MB |
+| pathological :: many emph closers, no openers · ours | 2.706 ms | 369.6 | 11.1 | 7.5 MB |
+| pathological :: many emph closers, no openers · markdown-it | 7.913 ms | 126.4 | 3.8 | 6.0 MB |
+| pathological :: many emph openers, no closers · ours | 2.684 ms | 372.6 | 11.2 | 7.5 MB |
+| pathological :: many emph openers, no closers · markdown-it | 7.651 ms | 130.7 | 3.9 | 6.0 MB |
+| pathological :: many * runs · ours | 0.052 ms | 19172.2 | 191.7 | 7 KB |
+| pathological :: many * runs · markdown-it | 0.089 ms | 11284.6 | 112.8 | 175 KB |
+| pathological :: many _ runs · ours | 0.051 ms | 19574.3 | 195.7 | 7 KB |
+| pathological :: many _ runs · markdown-it | 0.088 ms | 11425.1 | 114.3 | 176 KB |
+| pathological :: mismatched openers and closers · ours | 7.342 ms | 136.2 | 5.4 | 16.0 MB |
+| pathological :: mismatched openers and closers · markdown-it | 15.683 ms | 63.8 | 2.6 | 11.9 MB |
+| pathological :: openers and closers multiple of 3 · ours | 2.654 ms | 376.8 | 11.3 | 7.5 MB |
+| pathological :: openers and closers multiple of 3 · markdown-it | 7.650 ms | 130.7 | 3.9 | 6.0 MB |
+| pathological :: link openers and emph closers · ours | 4.572 ms | 218.7 | 8.7 | 11.7 MB |
+| pathological :: link openers and emph closers · markdown-it | 64.814 ms | 15.4 | 0.6 | 7.7 MB |
+| pathological :: many link closers, no openers · ours | 0.207 ms | 4825.8 | 96.5 | 14 KB |
+| pathological :: many link closers, no openers · markdown-it | 1.916 ms | 521.8 | 10.4 | 664 KB |
+| pathological :: many link openers, no closers · ours | 1.968 ms | 508.0 | 10.2 | 6.8 MB |
+| pathological :: many link openers, no closers · markdown-it | 35.206 ms | 28.4 | 0.6 | 1.2 MB |
+| pathological :: nested brackets · ours | 1.362 ms | 734.2 | 14.7 | 4.0 MB |
+| pathological :: nested brackets · markdown-it | 20.812 ms | 48.0 | 1.0 | 1.0 MB |
+| pathological :: unclosed links A · ours | 5.213 ms | 191.8 | 11.5 | 8.4 MB |
+| pathological :: unclosed links A · markdown-it | 9.584 ms | 104.3 | 6.3 | 5.7 MB |
+| pathological :: unclosed links B · ours | 7.998 ms | 125.0 | 6.3 | 7.6 MB |
+| pathological :: unclosed links B · markdown-it | 9.362 ms | 106.8 | 5.3 | 3.5 MB |
+| pathological :: many < · ours | 0.469 ms | 2132.1 | 21.3 | 332 KB |
+| pathological :: many < · markdown-it | 2.041 ms | 489.9 | 4.9 | 742 KB |
+| pathological :: many <a · ours | 1.050 ms | 952.0 | 28.6 | 892 KB |
+| pathological :: many <a · markdown-it | 3.677 ms | 271.9 | 8.2 | 2.0 MB |
+| pathological :: unclosed html comments · ours | 0.563 ms | 1777.0 | 71.1 | 55 KB |
+| pathological :: unclosed html comments · markdown-it | 0.197 ms | 5077.6 | 203.1 | 2 KB |
+| pathological :: nested block quotes · ours | 3.375 ms | 296.3 | 5.9 | 12.5 MB |
+| pathological :: nested block quotes · markdown-it | 0.119 ms | 8430.4 | 168.6 | 133 KB |
+| pathological :: deeply nested lists · ours | 0.299 ms | 3345.7 | 34.5 | 395 KB |
+| pathological :: deeply nested lists · markdown-it | 0.216 ms | 4625.4 | 47.6 | 147 KB |
+| pathological :: backticks · ours | 0.134 ms | 7441.3 | 75.5 | 16 KB |
+| pathological :: backticks · markdown-it | 0.164 ms | 6094.5 | 61.9 | 30 KB |
+| pathological :: many backtick runs · ours | 0.836 ms | 1196.4 | 47.9 | 15 KB |
+| pathological :: many backtick runs · markdown-it | 4.760 ms | 210.1 | 8.4 | 2.9 MB |
+| pathological :: many references · ours | 14.178 ms | 70.5 | 9.8 | 21.5 MB |
+| pathological :: many references · markdown-it | 30.094 ms | 33.2 | 4.6 | 26.5 MB |
+| pathological :: many colons · ours | 0.334 ms | 2992.4 | 29.9 | 21 KB |
+| pathological :: many colons · markdown-it | 1.705 ms | 586.5 | 5.9 | 334 KB |
+| pathological :: text directives with unclosed labels · ours | 11.272 ms | 88.7 | 3.5 | 15.8 MB |
+| pathological :: text directives with unclosed labels · markdown-it | 73.378 ms | 13.6 | 0.5 | 2.7 MB |
+| pathological :: text directives with unclosed attributes · ours | 7.457 ms | 134.1 | 8.0 | 12.1 MB |
+| pathological :: text directives with unclosed attributes · markdown-it | 6.526 ms | 153.2 | 9.2 | 2.0 MB |
+| pathological :: nested container directives · ours | 5.010 ms | 199.6 | 2.2 | 293 KB |
+| pathological :: nested container directives · markdown-it | 1.959 ms | 510.5 | 5.5 | 444 KB |
+| pathological :: nested container directives (equal fences) · ours | 97.640 ms | 10.2 | 0.5 | 8.9 MB |
+| pathological :: nested container directives (equal fences) · markdown-it | 14.293 ms | 70.0 | 3.5 | 6.5 MB |
+| pathological :: www autolink candidates · ours | 0.828 ms | 1207.2 | 72.4 | 91 KB |
+| pathological :: www autolink candidates · markdown-it | 7.965 ms | 125.5 | 7.5 | 6.0 MB |
+| pathological :: url autolink candidates · ours | 2.657 ms | 376.4 | 33.9 | 503 KB |
+| pathological :: url autolink candidates · markdown-it | 19.423 ms | 51.5 | 4.6 | 11.5 MB |
+| pathological :: email candidates · ours | 0.243 ms | 4111.4 | 82.2 | 14 KB |
+| pathological :: email candidates · markdown-it | 2.415 ms | 414.1 | 8.3 | 664 KB |
+| pathological :: long unclosed directive labels · ours | 1.064 ms | 939.9 | 9.8 | 165 KB |
+| pathological :: long unclosed directive labels · markdown-it | 0.888 ms | 1126.5 | 11.7 | 35 KB |
+| pathological :: unclosed quoted attributes · ours | 0.460 ms | 2175.8 | 87.1 | 20 KB |
+| pathological :: unclosed quoted attributes · markdown-it | 0.420 ms | 2383.1 | 95.4 | 88 KB |
+| pathological :: reference link label scans · ours | 3.968 ms | 252.0 | 10.1 | 7.6 MB |
+| pathological :: reference link label scans · markdown-it | 5.715 ms | 175.0 | 7.0 | 2.3 MB |
+| pathological :: blank lines after a deep list · ours | 22.573 ms | 44.3 | 0.5 | 256 KB |
+| pathological :: blank lines after a deep list · markdown-it | 0.238 ms | 4194.6 | 42.8 | 1.3 MB |
+| pathological :: table with many columns · ours | 10.573 ms | 94.6 | 5.7 | 24.0 MB |
+| pathological :: table with many columns · markdown-it | 32.694 ms | 30.6 | 1.8 | 31.1 MB |
+| pathological :: NUL characters · ours | 0.479 ms | 2086.9 | 41.7 | 701 KB |
+| pathological :: NUL characters · markdown-it | 0.544 ms | 1836.8 | 36.7 | 685 KB |

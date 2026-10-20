@@ -203,6 +203,18 @@ We mirror the limits of the spec's reference implementation. None of them change
 - **Unicode punctuation** means ASCII punctuation plus the P* categories, frozen by `scripts/gen-unicode.ts`.
 - NUL behaves like U+FFFD, which is neither.
 
+### P8. NUL behaves exactly like U+FFFD (level 2)
+- The spec replaces NUL with U+FFFD before parsing. We keep the source untouched instead, so every scanner must treat NUL as U+FFFD would be treated.
+- The fuzzer checks this property: an input renders identically whether it contains NUL or U+FFFD. It found two places that didn't:
+  - the GFM autolink domain check, which needs U+FFFD's non-ASCII branch;
+  - directive attribute values, where NUL now becomes U+FFFD as in every other materialized value.
+
+### P9. Extension containers nest at most 100 deep (level 6)
+- In a block quote or list, each nesting level costs characters on every later line, so the work per line is bounded by the line's length. Container directives (and user extension containers) cost nothing per level.
+- An opener with a name never closes, so `:::d` repeated on n lines nests n deep, and every line walks the whole chain: quadratic. 200 KB took 22 s.
+- Openers beyond 100 nested extension containers aren't opened and stay text, like cmark's `MAX_LIST_DEPTH` for list items on one line. The same 200 KB now takes 130 ms.
+- Both the pathological set and the regressions cover it.
+
 ## GFM
 
 ### G1. Table header splitting (level 3, with one level-6 deviation)
@@ -346,6 +358,35 @@ An expected output of `<IGNORE>` only asserts that parsing doesn't fail, as in c
   - `textDirectives: "reference"`;
   - GFM and alerts off (micromark there is plain CommonMark).
 - Known divergences (D6, H6) are listed in the script with their reason, and the reason is included in the example's description.
+
+### T7. Fuzzing (`bun run fuzz`; level 6 tooling)
+- **Inputs** come from seeds, so failures are reproducible. Seven generators:
+  - weighted token soup covering every construct;
+  - random block nesting and deep nesting (up to 300 levels);
+  - Unicode-heavy text with lone surrogates, combining marks, RTL scripts and controls;
+  - pathological shapes from `bench/pathological.ts`;
+  - mutated spec examples and 2 KB corpus fragments.
+- **Configurations** (each input runs through all five):
+  - defaults;
+  - plain CommonMark;
+  - reference directive starts with emoji;
+  - a registry in `"text"` mode with transforms;
+  - user inline and block extensions.
+- **Checks:**
+  - no throw, and the AST invariants hold;
+  - `toHtml` (two option sets), `toText`, `toElements` and a minimal `render` all succeed;
+  - `toHtml` matches the direct walker;
+  - parse and render finish within 100 ms per 10 KB (a slow case is retried once to rule out GC);
+  - CRLF and CR render like LF, a leading BOM changes nothing, and NUL renders like U+FFFD.
+- **Hangs:** cases run in a Worker with a 5 s watchdog, which kills and restarts the worker. It was verified with a looping worker.
+- **Failures** are ddmin-minimized while the same check keeps failing, and `--save` appends them to `test/regressions/cases.json`. `bun test` runs every regression plus a fixed-seed smoke run of 400 inputs.
+- **Results so far:** about 310,000 inputs (2,000 of them at 10 KB) found six issues, all fixed and all now regression cases:
+  - the list item newline logic misaligned when an item contains a definition;
+  - two NUL-vs-U+FFFD differences in autolink domain checks;
+  - NUL in directive attribute values;
+  - the direct walker's alt text missing text-directive labels;
+  - quadratic nesting of equal-fence containers (P9).
+- **Argument spreads:** large `push(...x)` and `splice(..., ...x)` calls could throw a `RangeError` on huge trees. They're replaced with loops and tested with 300,000-child trees.
 
 ## Performance
 
