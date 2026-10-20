@@ -243,6 +243,71 @@ We mirror the limits of the spec's reference implementation. None of them change
   - Each one records its `occurrence`, which drives cmark-gfm's `fnref-x-2` ids and backrefs.
   - A reference without a definition becomes its literal source text `[^label]`. As in cmark-gfm, its content is not parsed for emphasis.
 
+## Extensions and registry
+
+### X1. Inline extensions: triggers and precedence (level 1, with level-6 details)
+- **Triggers** are ASCII characters registered in the inline parser's 128-entry trigger table. A non-ASCII trigger is ignored.
+- **Order on a shared trigger:** the built-in handler runs first, and an extension runs only when the built-in declines. With `before: "<builtin>"` (names in `BuiltinInline`), the extension runs first.
+- **Return values:** `tokenize` returns the offset after what it consumed. Nodes are emitted with `ctx.add(node, start, end)`, where `start` may claim pending text back to `ctx.textStart`. Returning a position without adding anything drops that range.
+- **Failures:** an extension that throws counts as "no match", so parsing never throws.
+- **Cost:** without extensions, a trigger hit costs one extra `Uint8Array` read.
+
+### X2. Block extensions (level 1, with level-6 details)
+- They are tried after every built-in block start, as cmark-gfm does for its extensions, in this order:
+  1. directives;
+  2. user extensions in configuration order;
+  3. GFM tables.
+- Only lines indented less than 4 columns can open one, and `interruptsParagraph` defaults to `false`.
+- `continue` runs before a block's content on every line and returns `"continue"`, `"close"` (the line is consumed) or `"end"`.
+- Containers may consume a line prefix with `line.advance`, and `lazy: false` blocks lazy continuation inside them.
+- An opener that returns `null` has whatever it consumed undone.
+- A `finish` that throws leaves the block's source as a paragraph.
+
+### X3. What runs on the public interfaces (special-casing noted per the brief)
+- **On the interfaces:**
+  - emoji shortcodes, on the inline interface;
+  - leaf and container directives, on the block interface (`src/directives/blocks.ts`).
+- **Proof:** all 1002 spec examples and the corpus benchmarks are unchanged. Parse speed stayed at 80 MB/s on Bun and 45 MB/s on Node, the same as phase 6.
+- **Still special-cased in the core,** because they're part of cmark-gfm's algorithms rather than standalone constructs:
+  - emphasis and strikethrough: the delimiter stack;
+  - links, images and footnote references: the bracket stack;
+  - GFM autolink literals: `.`/`:` triggers that interleave with text directives at `:`, and the bracket state;
+  - tables: paragraph-to-table conversion;
+  - footnote definitions: cmark-gfm's place before list items;
+  - task lists and alerts: post-block checks.
+- The cost of moving autolink literals onto the interface hasn't been measured.
+
+### X4. Directive registry semantics (levels 1 and 6)
+- **When it runs:** only when names are registered or `unknownDirectives !== "keep"`. Otherwise the parser records nothing.
+- **Recording:** directives are recorded during parsing with their array and index, plus attribute-value source ranges.
+- **Order:** the registry processes them in reverse document order, so replacements and removals never shift entries not yet processed.
+- **Per node:**
+  - kind check, else `directive-kind` (the node is kept as-is);
+  - attribute coercion; failures give `invalid-attribute`, with the value's offsets, or `missing-attribute`;
+  - if anything failed, `data` stays `null` and `transform` doesn't run;
+  - otherwise `data` holds the coerced values, and then `transform` runs. A throwing transform gives `transform-error`.
+- **Alerts** are never "unknown". A spec registered as `note` also applies to `> [!NOTE]` (one concept downstream).
+- **`unknownDirectives: "text"`:**
+  - a text directive becomes a text node with its source slice;
+  - a leaf directive becomes a paragraph holding its line;
+  - a container becomes a paragraph for each fence line, with its content kept in between.
+- **Diagnostics** carry `code`, `severity` (default `"error"`), `message`, `start` and `end`.
+
+### X5. Typing registered directives (level 6)
+- `defineDirective({ kind, attributes, transform })` infers the kind and attribute schemas, so `transform` gets a precisely typed node (`node.data` typed from the schemas). `md.renderers<T>({...})` types render callbacks the same way, with `data: Data | null`.
+- **Limitation:** specs written inline in `createParser({ directives: {...} })` give `transform` only the general node type. TypeScript computes the contextual type of a context-sensitive function before it fixes the type parameter being inferred from the same argument.
+- `transform` is declared with method syntax, so specific specs stay assignable to the general spec type.
+
+### H7. String, text and element renderers (level 6)
+- **`createStringRenderer`:** `text` is the identity by default and `fragment` concatenates. It uses the same `render` walk as everything else; no separate fast path was needed, since `toHtml` on `render` already beats a hand-written walker (see BENCHMARKS.md). `toHtml` is built on it.
+- **`toText`:**
+  - blocks are separated by a blank line;
+  - soft breaks become spaces and hard breaks newlines;
+  - raw HTML, definitions and thematic breaks are dropped;
+  - images become their alt text, and table cells are separated by tabs;
+  - footnote references become `[n]` and referenced definitions `[n] text`, both in place.
+- **`toElements`:** `{ tag, props, children }`. Props use HTML attribute names, such as `class`. Raw HTML becomes `{ tag: "#raw", props: { html } }`, so frameworks choose how to inject it. The structure mirrors `toHtml`.
+
 ## Tooling
 
 ### T1. HTML normalization is a port of cmark's `normalize.py` (level 2 tooling)
