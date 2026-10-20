@@ -27,7 +27,8 @@
     "bench:node": "bun build bench/bench.ts --target=node --outfile=bench/.bench.node.mjs && node bench/.bench.node.mjs",
     "build": "bun build src/index.ts src/emoji/index.ts --outdir=dist --target=browser --format=esm --root=src && tsc -p tsconfig.src.json --noEmit false --emitDeclarationOnly --declaration --rootDir src --outDir dist",
     "smoke:node": "bun build scripts/node-smoke.ts --target=node --outfile=bench/.node-smoke.mjs && node bench/.node-smoke.mjs .",
-    "fuzz": "bun scripts/fuzz.ts"
+    "fuzz": "bun scripts/fuzz.ts",
+    "profile:node": "bun build bench/profile/run.ts --target=node --outfile=bench/profile/.node.mjs && node --cpu-prof --cpu-prof-dir=bench/.profiles bench/profile/.node.mjs"
   },
   "devDependencies": {
     "@types/bun": "latest",

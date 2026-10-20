@@ -36,3 +36,5 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # benchmark bundle for Node
 bench/.bench.node.mjs
 bench/.node-smoke.mjs
+bench/profile/.node.mjs
+bench/.profiles/
