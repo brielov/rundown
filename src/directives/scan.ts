@@ -95,6 +95,11 @@ export function scanDirectiveLabel(
 
 /** Pairs [key, value, key, value, …] found by the last `scanDirectiveAttributes`. */
 export const attributePairs: string[] = [];
+/**
+ * Per pair in `attributePairs`: [attrStart, attrEnd, valueStart, valueEnd] in scanned-text
+ * offsets (valueless attributes: the value range is empty at attrEnd). For diagnostics.
+ */
+export const attributeRanges: number[] = [];
 
 function skipWs(t: string, p: number, end: number, disallowEol: boolean): number {
   while (p < end) {
@@ -117,7 +122,9 @@ export function scanDirectiveAttributes(
   disallowEol: boolean,
 ): number {
   const out = attributePairs;
+  const ranges = attributeRanges;
   out.length = 0;
+  ranges.length = 0;
   let p = i + 1;
   for (;;) {
     // between
@@ -136,6 +143,7 @@ export function scanDirectiveAttributes(
       }
       if (p === start || p >= end) return -1;
       out.push(key, decodeAttribute(t.slice(start, p)));
+      ranges.push(start - 1, p, start, p);
       continue;
     }
     const cp = codePointAt(t, p);
@@ -168,6 +176,7 @@ export function scanDirectiveAttributes(
     if (afterName >= end || t.charCodeAt(afterName) !== 61) {
       // Attribute without a value.
       out.push(name, "");
+      ranges.push(nameStart, p, p, p);
       p = afterName;
       continue;
     }
@@ -187,6 +196,7 @@ export function scanDirectiveAttributes(
       }
       if (p >= end) return -1;
       out.push(name, decodeAttribute(t.slice(start, p)));
+      ranges.push(nameStart, p + 1, start, p);
       p++;
       // After a quoted value: `}` or whitespace must follow.
       if (p >= end) return -1;
@@ -203,6 +213,7 @@ export function scanDirectiveAttributes(
     }
     if (p >= end) return -1;
     out.push(name, decodeAttribute(t.slice(start, p)));
+    ranges.push(nameStart, p, start, p);
   }
 }
 
