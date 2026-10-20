@@ -47,3 +47,19 @@ export function scanTaskMarker(t: string, from: number): number {
   taskChecked = c === 120 || c === 88;
   return p + 3;
 }
+
+/**
+ * `scanTaskMarker` on a source line `s[from, end)` (the first line of a paragraph): past `end`
+ * counts as a line ending. Returns the source offset after the marker, or -1.
+ */
+export function scanTaskMarkerAt(s: string, from: number, end: number): number {
+  let p = from;
+  while (p < end && s.charCodeAt(p) === 32) p++;
+  if (p + 2 >= end || s.charCodeAt(p) !== 91 || s.charCodeAt(p + 2) !== 93) return -1;
+  const c = s.charCodeAt(p + 1);
+  if (c !== 32 && c !== 9 && c !== 120 && c !== 88) return -1;
+  const after = p + 3 < end ? s.charCodeAt(p + 3) : 10;
+  if (after !== 32 && after !== 9 && after !== 10) return -1;
+  taskChecked = c === 120 || c === 88;
+  return p + 3;
+}

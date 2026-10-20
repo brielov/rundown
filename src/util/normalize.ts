@@ -6,6 +6,15 @@
  * `toLowerCase().toUpperCase()`, which maps e.g. `ẞ` and `ß` to `SS` like Unicode case folding.
  */
 export function normalizeLabel(label: string): string {
+  // Fast path: ASCII without leading/trailing/repeated whitespace (the common case), where
+  // case folding is just `toUpperCase`.
+  const n = label.length;
+  let simple = n > 0 && label.charCodeAt(0) > 32 && label.charCodeAt(n - 1) > 32;
+  for (let i = 0; simple && i < n; i++) {
+    const c = label.charCodeAt(i);
+    if (c >= 128 || (c <= 32 && (c !== 32 || label.charCodeAt(i + 1) === 32))) simple = false;
+  }
+  if (simple) return label.toUpperCase();
   let out = "";
   let pendingSpace = false;
   let segStart = -1;

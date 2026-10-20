@@ -288,14 +288,14 @@ export class InlineParser {
   }
 
   /**
-   * Parses `leaf.text[from, limit)` and appends the nodes to `out`. Block content is
-   * right-trimmed first (cmark); directive labels are parsed as they are (`trim = false`).
+   * Parses `leaf.text[from, limit)` into nodes. Block content is right-trimmed first (cmark);
+   * directive labels are parsed as they are (`trim = false`).
    */
-  parse(leaf: LeafText, from: number, out: Inline[], limit = leaf.text.length, trim = true): void {
+  parse(leaf: LeafText, from: number, limit = leaf.text.length, trim = true): Inline[] {
     const t = leaf.text;
     let end = limit;
     if (trim) while (end > from && isSpaceChar(t.charCodeAt(end - 1))) end--;
-    if (end <= from) return;
+    if (end <= from) return [];
     this.t = t;
     this.end = end;
     this.from = from;
@@ -375,8 +375,9 @@ export class InlineParser {
     }
     this.flushText(textStart, end);
     this.processEmphasis(-1);
-    this.build(out);
+    const out = this.build();
     this.leaf = null;
+    return out;
   }
 
   // -------------------------------------------------------------------------
@@ -774,12 +775,9 @@ export class InlineParser {
 
   /** Inline content of a directive label `leaf.text[start, end)`, with a child parser. */
   parseLabel(leaf: LeafText, start: number, end: number): Inline[] {
-    const out: Inline[] = [];
-    if (end > start) {
-      this.sub ??= new InlineParser(this.config, this.shared);
-      this.sub.parse(leaf, start, out, end, false);
-    }
-    return out;
+    if (end <= start) return [];
+    this.sub ??= new InlineParser(this.config, this.shared);
+    return this.sub.parse(leaf, start, end, false);
   }
 
   /** GFM `http://`, `https://` and `ftp://` literals, detected at the `:`. */
@@ -1022,8 +1020,8 @@ export class InlineParser {
       }
     }
 
-    if (matchEnd < 0) {
-      // Reference: `[text][label]`, `[text][]` or `[text]`.
+    if (matchEnd < 0 && this.definitions.size > 0) {
+      // Reference: `[text][label]`, `[text][]` or `[text]` (only if there are definitions).
       let rawStart = -1;
       let rawEnd = -1;
       let refEnd = after;
@@ -1166,7 +1164,23 @@ export class InlineParser {
   private pendStart = -1;
   private pendEnd = -1;
   private pendVal = "";
-  private pendOut: Inline[] | null = null;
+  /** Trailing run of contiguous plain text not yet appended to `pendVal` (`-1`: none). */
+  private pendRaw = -1;
+
+  // Build stacks, one entry per open container. Children of every open level are pushed onto
+  // `scratch`; a closing level slices its own off, so each `children` array is exact-size
+  // (growing a fresh `[]` by `push` over-allocates).
+  // The array never shrinks (setting `length` lower makes V8 trim and later regrow it); used
+  // slots are cleared once sliced so finished trees aren't retained.
+  private readonly scratch: (Inline | undefined)[] = [];
+  private scratchLen = 0;
+  private readonly bCursor: number[] = [];
+  private readonly bFrom: number[] = [];
+  private readonly bNode: (Inline | null)[] = [];
+  private readonly bInLink: boolean[] = [];
+  /** Text directives awaiting their final array: record slot and build level. */
+  private readonly recSlot: number[] = [];
+  private readonly recLevel: number[] = [];
 
   /** First item of the pending text, and whether it sits inside a link. */
   private pendItem = -1;
@@ -1175,8 +1189,12 @@ export class InlineParser {
 
   private flushPending(): void {
     if (this.pendStart < 0) return;
-    const out = this.pendOut!;
-    const v = this.pendVal;
+    let v = this.pendVal;
+    if (this.pendRaw >= 0) {
+      const raw = this.t.slice(this.pendRaw, this.pendEnd);
+      v = v === "" ? raw : v + raw;
+      this.pendRaw = -1;
+    }
     let split = false;
     if (this.autolinks && !this.pendInLink && v.indexOf("@") >= 0) {
       const found = this.emails;
@@ -1190,7 +1208,7 @@ export class InlineParser {
           const vs = found[k]!;
           const ve = found[k + 1]!;
           if (vs > cursor) {
-            out.push(
+            this.emit(
               text(this.valueSrc(cursor), this.valueSrc(vs), replaceNul(v.slice(cursor, vs))),
             );
           }
@@ -1198,20 +1216,23 @@ export class InlineParser {
           const a = this.valueSrc(vs);
           const b = this.valueSrc(ve);
           const url = found[k + 2] === 1 ? `mailto:${email}` : email;
-          out.push(link(a, b, "literal", url, "", null, [text(a, b, email)]));
+          this.emit(link(a, b, "literal", url, "", null, [text(a, b, email)]));
           cursor = ve;
         }
         if (cursor < v.length) {
-          out.push(
+          this.emit(
             text(this.valueSrc(cursor), this.src(this.pendEnd), replaceNul(v.slice(cursor))),
           );
         }
       }
     }
-    if (!split) out.push(text(this.src(this.pendStart), this.src(this.pendEnd), replaceNul(v)));
+    if (!split) this.emit(text(this.src(this.pendStart), this.src(this.pendEnd), replaceNul(v)));
     this.pendStart = -1;
     this.pendVal = "";
-    this.pendOut = null;
+  }
+
+  private emit(node: Inline): void {
+    this.scratch[this.scratchLen++] = node;
   }
 
   /** Source offset of value offset `v` of the pending text (walks the items it came from). */
@@ -1229,33 +1250,59 @@ export class InlineParser {
     return this.src(this.pendEnd);
   }
 
-  private build(out: Inline[]): void {
+  private build(): Inline[] {
     const t = this.t;
-    const cursors: number[] = [this.head];
-    const outs: Inline[][] = [out];
-    const inLink: boolean[] = [false];
+    const sc = this.scratch;
+    const cursors = this.bCursor;
+    const froms = this.bFrom;
+    const nodes = this.bNode;
+    const inLink = this.bInLink;
+    cursors.push(this.head);
+    froms.push(0);
+    nodes.push(null);
+    inLink.push(false);
+    let result: Inline[] = [];
     while (cursors.length > 0) {
       const top = cursors.length - 1;
       const i = cursors[top]!;
       if (i < 0) {
         this.flushPending();
+        const from = froms[top]!;
+        const arr = sc.slice(from, this.scratchLen) as Inline[];
+        for (let j = from; j < this.scratchLen; j++) sc[j] = undefined;
+        this.scratchLen = from;
+        const rec = this.recLevel;
+        while (rec.length > 0 && rec[rec.length - 1] === top) {
+          rec.pop();
+          const slot = this.recSlot.pop()!;
+          const record = this.record!;
+          record.arrays[slot] = arr;
+          record.indices[slot] = record.indices[slot]! - from;
+        }
+        const node = nodes[top] as Inline | null;
+        if (node === null) result = arr;
+        else (node as { children: Inline[] }).children = arr;
         cursors.pop();
-        outs.pop();
+        froms.pop();
+        nodes.pop();
         inLink.pop();
         continue;
       }
       cursors[top] = this.nx[i]!;
-      const o = outs[top]!;
       const k = this.kind[i]!;
       if (k === I_NODE || k === I_WRAP) {
         this.flushPending();
         const node = this.val[i] as Inline;
-        o.push(node);
-        if (this.record !== null && node.type === "textDirective")
-          this.record.add(node, o, o.length - 1);
+        if (this.record !== null && node.type === "textDirective") {
+          this.recSlot.push(this.record.nodes.length);
+          this.recLevel.push(top);
+          this.record.add(node, sc, this.scratchLen);
+        }
+        this.emit(node);
         if (k === I_WRAP && this.fc[i]! >= 0) {
           cursors.push(this.fc[i]!);
-          outs.push((node as { children: Inline[] }).children);
+          froms.push(this.scratchLen);
+          nodes.push(node);
           inLink.push(inLink[top]! || node.type === "link");
         }
         continue;
@@ -1263,19 +1310,26 @@ export class InlineParser {
       const s = this.is[i]!;
       const e = this.ie[i]!;
       if (e <= s) continue;
-      const v = k === I_LIT ? (this.val[i] as string) : t.slice(s, e);
       if (this.pendStart < 0) {
         this.pendStart = s;
-        this.pendOut = o;
-        this.pendVal = v;
         this.pendItem = i;
         this.pendInLink = inLink[top]!;
-      } else {
-        this.pendVal += v;
+      }
+      // Plain text is kept as a source range while it stays contiguous, so a run of text
+      // items is sliced once.
+      if (k === I_LIT) {
+        if (this.pendRaw >= 0) {
+          this.pendVal += t.slice(this.pendRaw, this.pendEnd);
+          this.pendRaw = -1;
+        }
+        this.pendVal += this.val[i] as string;
+      } else if (this.pendRaw < 0 || s !== this.pendEnd) {
+        if (this.pendRaw >= 0) this.pendVal += t.slice(this.pendRaw, this.pendEnd);
+        this.pendRaw = s;
       }
       this.pendEnd = e;
     }
-    this.flushPending();
+    return result;
   }
 }
 

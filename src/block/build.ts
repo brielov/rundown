@@ -27,7 +27,7 @@ import {
 } from "../ast.ts";
 import { recordRanges, type DirectiveRecord } from "../directives/registry.ts";
 import type { BlockExtension, FinishedBlock, InlineExtension } from "../extension.ts";
-import { scanTaskMarker, taskChecked } from "../gfm/footnote.ts";
+import { scanTaskMarker, scanTaskMarkerAt, taskChecked } from "../gfm/footnote.ts";
 import { cellText } from "../gfm/table.ts";
 import { InlineParser } from "../inline/parser.ts";
 import type { ResolvedOptions } from "../options.ts";
@@ -69,6 +69,29 @@ function lineText(s: string, lines: readonly number[], i: number): string {
   return extra > 0 ? `${" ".repeat(extra)}${t}\n` : `${t}\n`;
 }
 
+/**
+ * Lines `[first, last)` each followed by "\n". Contiguous LF-separated lines without
+ * synthetic tab spaces (e.g. top-level fenced code) are one source slice.
+ */
+function linesValue(s: string, lines: readonly number[], first: number, last: number): string {
+  if (last <= first) return "";
+  let contiguous = true;
+  for (let i = first; i < last; i++) {
+    const k = i * 3;
+    if (
+      lines[k + 2]! !== 0 ||
+      (i > first && (lines[k]! !== lines[k - 2]! + 1 || s.charCodeAt(lines[k - 2]!) !== 10))
+    ) {
+      contiguous = false;
+      break;
+    }
+  }
+  if (contiguous) return `${s.slice(lines[first * 3]!, lines[(last - 1) * 3 + 1]!)}\n`;
+  let value = "";
+  for (let i = first; i < last; i++) value += lineText(s, lines, i);
+  return value;
+}
+
 function codeNode(s: string, b: BlockState): Block {
   const lines = b.lines ?? [];
   const n = lines.length / 3;
@@ -84,16 +107,25 @@ function codeNode(s: string, b: BlockState): Block {
   } else {
     while (last > 0 && isBlankLine(s, lines[(last - 1) * 3]!, lines[(last - 1) * 3 + 1]!)) last--;
   }
-  let value = "";
-  for (let i = first; i < last; i++) value += lineText(s, lines, i);
-  return code(b.start, b.end, b.fenced, replaceNul(info), replaceNul(value));
+  return code(
+    b.start,
+    b.end,
+    b.fenced,
+    replaceNul(info),
+    replaceNul(linesValue(s, lines, first, last)),
+  );
 }
 
 function htmlNode(s: string, b: BlockState): Block {
   const lines = b.lines ?? [];
-  let value = "";
-  for (let i = 0; i < lines.length / 3; i++) value += lineText(s, lines, i);
-  return htmlBlock(b.start, b.end, replaceNul(value));
+  return htmlBlock(b.start, b.end, replaceNul(linesValue(s, lines, 0, lines.length / 3)));
+}
+
+/** The joined text of a leaf, reusing the one built while resolving definitions. */
+function leafOf(s: string, c: BlockState): LeafText {
+  const cached = c.leaf;
+  if (cached !== null && cached.lineCount * 3 === c.lines!.length) return cached;
+  return joinLines(s, c.lines!);
 }
 
 /** First text offset at or after `from` that isn't a space, tab or line ending. */
@@ -158,12 +190,11 @@ class TreeBuilder {
   /** A paragraph from its line `fromLine` (alerts drop the marker line). */
   private paragraphNode(c: BlockState, out: Block[], taskFrom: number, fromLine = 0): void {
     if (fromLine === 0 && c.definitions !== null) for (const d of c.definitions) out.push(d);
-    const leaf = joinLines(this.s, c.lines!, fromLine);
+    const leaf = fromLine === 0 ? leafOf(this.s, c) : joinLines(this.s, c.lines!, fromLine);
     const base = fromLine > 0 ? 0 : taskFrom >= 0 ? taskFrom : c.contentFrom;
     const from = skipLeadingSpace(leaf.text, base);
     const start = from > 0 || fromLine > 0 ? leaf.toSource(from) : c.start;
-    const children: Inline[] = [];
-    this.inline.parse(leaf, from, children);
+    const children = this.inline.parse(leaf, from);
     // A task marker followed by nothing leaves no paragraph (like cmark-gfm).
     if (taskFrom >= 0 && children.length === 0) return;
     out.push(paragraph(start, c.end, children));
@@ -195,13 +226,13 @@ class TreeBuilder {
 
   private headingNode(c: BlockState, out: Block[]): void {
     if (c.definitions !== null) for (const d of c.definitions) out.push(d);
-    const children: Inline[] = [];
+    let children: Inline[] = [];
     let start = c.start;
     if (c.lines !== null) {
-      const leaf = joinLines(this.s, c.lines);
+      const leaf = leafOf(this.s, c);
       const from = skipLeadingSpace(leaf.text, c.contentFrom);
       if (c.setext && c.contentFrom > 0) start = leaf.toSource(from);
-      this.inline.parse(leaf, from, children);
+      children = this.inline.parse(leaf, from);
     }
     out.push(heading(start, c.end, c.level, children));
   }
@@ -215,9 +246,7 @@ class TreeBuilder {
       for (let i = 0; i < lines.length; i += 3) {
         const a = lines[i]!;
         const b = lines[i + 1]!;
-        const children: Inline[] = [];
-        if (b > a) this.inline.parse(cellText(s, a, b), 0, children);
-        cells.push(tableCell(a, b, children));
+        cells.push(tableCell(a, b, b > a ? this.inline.parse(cellText(s, a, b), 0) : []));
       }
       rows.push(tableRow(r.start, r.end, r.head, cells));
     }
@@ -266,7 +295,15 @@ class TreeBuilder {
   /** Task marker offset in an item's first paragraph, or -1. Sets the item's `checked`. */
   private taskMarker(item: BlockState, c: BlockState): number {
     if (!this.options.tasklists || c.lines === null) return -1;
-    const after = scanTaskMarker(joinLines(this.s, c.lines).text, c.contentFrom);
+    let after: number;
+    if (c.contentFrom === 0) {
+      // On the first source line directly (no join): paragraph lines have no synthetic spaces,
+      // so text offsets on that line equal source offsets minus its start.
+      const at = scanTaskMarkerAt(this.s, c.lines[0]!, c.lines[1]!);
+      after = at < 0 ? -1 : at - c.lines[0]!;
+    } else {
+      after = scanTaskMarker(joinLines(this.s, c.lines).text, c.contentFrom);
+    }
     if (after >= 0) (item.node as ListItem).checked = taskChecked;
     return after;
   }

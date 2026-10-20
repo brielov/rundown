@@ -16,6 +16,7 @@ import type { BlockExtension, InlineExtension } from "./extension.ts";
 import { emojiExtension } from "./inline/emoji.ts";
 import { resolveOptions, type Diagnostic, type ParseOptions } from "./options.ts";
 import type { DirectiveCallback, RenderContext } from "./render/render.ts";
+import { withNulMode } from "./util/unescape.ts";
 
 export interface ParseResult {
   tree: Root;
@@ -83,11 +84,13 @@ export function createParser<const D extends DirectiveSpecs = {}>(
       const diagnostics: Diagnostic[] = [];
       const record = registry ? new DirectiveRecord() : null;
       const build: BuildConfig = { options, inline, record };
-      const blocks = new BlockParser(src, options, block);
-      blocks.parse();
-      const tree = buildTree(blocks, build);
-      if (record !== null) applyRegistry(tree, record, specs, unknown, diagnostics);
-      return { tree, diagnostics };
+      return withNulMode(src, () => {
+        const blocks = new BlockParser(src, options, block);
+        blocks.parse();
+        const tree = buildTree(blocks, build);
+        if (record !== null) applyRegistry(tree, record, specs, unknown, diagnostics);
+        return { tree, diagnostics };
+      });
     },
     renderers<T>(callbacks: DirectiveRenderers<D, T>) {
       return callbacks as unknown as Record<string, DirectiveCallback<T>>;

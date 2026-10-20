@@ -37,7 +37,25 @@ export function unescapeString(s: string, start = 0, end = s.length): string {
   return out + s.slice(last, end);
 }
 
+/** Whether the document being parsed contains NUL (set per parse by `withNulMode`). */
+let nulPossible = true;
+
+/**
+ * Runs `fn` knowing whether the source contains NUL: when it doesn't (almost always),
+ * `replaceNul` skips its scan. Restores the previous mode (parses may nest).
+ */
+export function withNulMode<T>(source: string, fn: () => T): T {
+  const prev = nulPossible;
+  nulPossible = source.indexOf("\0") >= 0;
+  try {
+    return fn();
+  } finally {
+    nulPossible = prev;
+  }
+}
+
 /** Replaces NUL with U+FFFD (spec: insecure characters). */
 export function replaceNul(s: string): string {
+  if (!nulPossible) return s;
   return s.indexOf("\0") < 0 ? s : s.replaceAll("\0", "\uFFFD");
 }

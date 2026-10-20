@@ -217,8 +217,9 @@ export class BlockParser {
       extra = TAB_STOP - (this.column % TAB_STOP);
     }
     if (start > end) start = end;
-    const lines = b.lines ?? (b.lines = []);
-    lines.push(start, end, extra);
+    // A literal for the first line: `[]` + push would allocate a 17-slot backing store.
+    if (b.lines === null) b.lines = [start, end, extra];
+    else b.lines.push(start, end, extra);
     if (!restIsBlank(this.s, start, end)) {
       const e = trimEnd(this.s, start, end);
       if (e > b.end) b.end = e;
@@ -258,7 +259,8 @@ export class BlockParser {
         b.tight = listIsTight(b);
         break;
     }
-    const last = b.lastChild;
+    const bk = b.children;
+    const last = bk.length === 0 ? null : bk[bk.length - 1]!;
     if (last !== null && last.end > b.end) b.end = last.end;
     if (b.end > parent.end && parent.kind !== K_DOCUMENT) parent.end = b.end;
     return parent;
@@ -273,6 +275,7 @@ export class BlockParser {
     // Fast path: nothing parsed yet and the paragraph doesn't start with `[`.
     if (b.contentFrom === 0 && this.s.charCodeAt(lines[0]!) !== 91) return true;
     const leaf = joinLines(this.s, lines);
+    b.leaf = leaf;
     const defs = b.definitions ?? (b.definitions = []);
     const pos = parseDefinitions(leaf, b.contentFrom, defs, this.definitions);
     b.contentFrom = pos;
@@ -312,7 +315,8 @@ export class BlockParser {
     this.allMatched = false;
     let container = this.root;
     for (;;) {
-      const last = container.lastChild;
+      const kids = container.children;
+      const last = kids.length === 0 ? null : kids[kids.length - 1]!;
       if (last === null || !last.open) {
         this.allMatched = true;
         return container;
@@ -804,7 +808,8 @@ export class BlockParser {
   private addTextToContainer(container: BlockState, lastMatched: BlockState): void {
     this.findFirstNonspace();
     const blank = this.blank;
-    const lastReal = container.lastChild;
+    const ck = container.children;
+    const lastReal = ck.length === 0 ? null : ck[ck.length - 1]!;
     if (blank && lastReal !== null) lastReal.lastLineBlank = true;
     const k = container.kind;
     container.lastLineBlank =
