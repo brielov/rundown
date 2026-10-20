@@ -14,6 +14,10 @@ export const K_THEMATIC = 8;
 export const K_TABLE = 9;
 export const K_TABLE_ROW = 10;
 export const K_FOOTNOTE = 11;
+/** `::name` leaf directive. */
+export const K_LEAF_DIRECTIVE = 12;
+/** `:::name` container directive. */
+export const K_CONTAINER_DIRECTIVE = 13;
 
 export class BlockState {
   kind: number;
@@ -72,6 +76,13 @@ export class BlockState {
   /** The AST node, created before inline parsing so references can resolve. */
   node: unknown = null;
 
+  // Leaf and container directives (containers reuse fenceLength/fenceOffset).
+  name = "";
+  attributes: Record<string, string> | null = null;
+  /** Label source range; -1 when there is no label. */
+  labelStart = -1;
+  labelEnd = -1;
+
   constructor(kind: number, parent: BlockState | null, start: number, startLine: number) {
     this.kind = kind;
     this.parent = parent;
@@ -92,6 +103,7 @@ export function canContain(parentKind: number, childKind: number): boolean {
     case K_BLOCKQUOTE:
     case K_ITEM:
     case K_FOOTNOTE:
+    case K_CONTAINER_DIRECTIVE:
       return childKind !== K_ITEM && childKind !== K_TABLE_ROW;
     case K_LIST:
       return childKind === K_ITEM;

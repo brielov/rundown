@@ -7,6 +7,7 @@ import {
   footnoteDefinition,
   heading,
   htmlBlock,
+  leafDirective,
   list,
   listItem,
   paragraph,
@@ -29,16 +30,18 @@ import { InlineParser } from "../inline/parser.ts";
 import type { ResolvedOptions } from "../options.ts";
 import { normalizeLabel } from "../util/normalize.ts";
 import { replaceNul, unescapeString } from "../util/unescape.ts";
-import { joinLines } from "./content.ts";
+import { joinLines, LeafText } from "./content.ts";
 import type { BlockParser } from "./parser.ts";
 import {
   type BlockState,
   K_BLOCKQUOTE,
   K_CODE,
+  K_CONTAINER_DIRECTIVE,
   K_FOOTNOTE,
   K_HEADING,
   K_HTML,
   K_ITEM,
+  K_LEAF_DIRECTIVE,
   K_LIST,
   K_PARAGRAPH,
   K_TABLE,
@@ -129,6 +132,7 @@ class TreeBuilder {
       strikethrough: options.strikethrough,
       autolinks: options.autolinks,
       emoji: options.emoji,
+      strictTextDirectives: options.strictTextDirectives,
     });
   }
 
@@ -201,6 +205,16 @@ class TreeBuilder {
     return table(c.start, c.end, c.align!, rows);
   }
 
+  /** Inline content of a leaf/container directive label (a single-line source range). */
+  private directiveLabel(c: BlockState): Inline[] {
+    if (c.labelStart < 0) return [];
+    const leaf = new LeafText();
+    leaf.text = this.s.slice(c.labelStart, c.labelEnd);
+    leaf.base = c.labelStart;
+    leaf.lineCount = 1;
+    return this.inline.parseLabel(leaf, 0, leaf.text.length);
+  }
+
   /** Task marker offset in an item's first paragraph, or -1. Sets the item's `checked`. */
   private taskMarker(item: BlockState, c: BlockState): number {
     if (!this.options.tasklists || c.lines === null) return -1;
@@ -253,6 +267,26 @@ class TreeBuilder {
         case K_TABLE:
           out.push(this.tableNode(c));
           break;
+        case K_LEAF_DIRECTIVE:
+          out.push(leafDirective(c.start, c.end, c.name, c.attributes!, this.directiveLabel(c)));
+          break;
+        case K_CONTAINER_DIRECTIVE: {
+          const label = this.directiveLabel(c);
+          const node = containerDirective(
+            c.start,
+            c.end,
+            "directive",
+            c.name,
+            c.attributes!,
+            label,
+            [],
+          );
+          out.push(node);
+          states.push(c);
+          indices.push(0);
+          outs.push(node.children);
+          break;
+        }
         case K_BLOCKQUOTE: {
           const type = b === p.root && this.options.alerts ? this.alertType(c) : null;
           if (type !== null) {

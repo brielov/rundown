@@ -3,6 +3,13 @@
 // All parse state lives in fields; no closures, no per-line allocation beyond block states
 // and their line ranges.
 import type { Definition, TableAlign } from "../ast.ts";
+import {
+  attributePairs,
+  attributesFrom,
+  scanDirectiveAttributes,
+  scanDirectiveLabel,
+  scanDirectiveName,
+} from "../directives/scan.ts";
 import { footnoteLabelEnd, scanFootnoteDefinition } from "../gfm/footnote.ts";
 import { cellAlign, parseTableRow, scanTableStart } from "../gfm/table.ts";
 import type { ResolvedOptions } from "../options.ts";
@@ -27,11 +34,13 @@ import {
   canContain,
   K_BLOCKQUOTE,
   K_CODE,
+  K_CONTAINER_DIRECTIVE,
   K_DOCUMENT,
   K_FOOTNOTE,
   K_HEADING,
   K_HTML,
   K_ITEM,
+  K_LEAF_DIRECTIVE,
   K_LIST,
   K_PARAGRAPH,
   K_TABLE,
@@ -324,6 +333,11 @@ export class BlockParser {
           if (parseTableRow(this.s, this.firstNonspace, this.lineEnd, this.cells) === 0)
             return container.parent;
           break;
+        case K_CONTAINER_DIRECTIVE:
+          if (this.parseContainerPrefix(container)) return null; // closing fence
+          break;
+        case K_LEAF_DIRECTIVE:
+          return container.parent;
         case K_FOOTNOTE:
           // Continues with 4 columns of indent, or on a completely empty line.
           if (this.indent >= 4) this.advanceOffset(4, true);
@@ -530,7 +544,8 @@ export class BlockParser {
       } else {
         // Extension block starts (cmark-gfm tries these last).
         let opened: BlockState | null = null;
-        if (!indented && this.options.tables) {
+        if (!indented && c === 58) opened = this.tryDirective(container);
+        if (opened === null && !indented && this.options.tables) {
           if (contKind === K_PARAGRAPH) opened = this.tryTableHeader(container);
           else if (contKind === K_TABLE) opened = this.tryTableRow(container);
         }
@@ -595,6 +610,83 @@ export class BlockParser {
     item.padding = padding;
     item.end = fns + matched;
     return item;
+  }
+
+  /**
+   * `::name[label]{attributes}` (leaf) or `:::name[label]{attributes}` (container) on a line of
+   * its own (micromark-extension-directive). Both can interrupt a paragraph.
+   */
+  private tryDirective(container: BlockState): BlockState | null {
+    const s = this.s;
+    const fns = this.firstNonspace;
+    const end = this.lineEnd;
+    let colons = 0;
+    while (fns + colons < end && s.charCodeAt(fns + colons) === 58) colons++;
+    if (colons < 2) return null;
+    const nameStart = fns + colons;
+    const nameEnd = scanDirectiveName(s, nameStart, end);
+    if (nameEnd < 0) return null;
+    let p = nameEnd;
+    let labelStart = -1;
+    let labelEnd = -1;
+    if (p < end && s.charCodeAt(p) === 91) {
+      const e = scanDirectiveLabel(s, p, end, true);
+      if (e >= 0) {
+        labelStart = p + 1;
+        labelEnd = e - 1;
+        p = e;
+      }
+    }
+    let attributes: Record<string, string> | null = null;
+    if (p < end && s.charCodeAt(p) === 123) {
+      const e = scanDirectiveAttributes(s, p, end, true);
+      if (e >= 0) {
+        attributes = attributesFrom(attributePairs);
+        p = e;
+      }
+    }
+    if (!restIsBlank(s, p, end)) return null;
+    const kind = colons === 2 ? K_LEAF_DIRECTIVE : K_CONTAINER_DIRECTIVE;
+    const fenceOffset = fns - this.offset;
+    const b = this.addChild(container, kind, fns);
+    b.name = s.slice(nameStart, nameEnd);
+    b.attributes = attributes ?? Object.create(null);
+    b.labelStart = labelStart;
+    b.labelEnd = labelEnd;
+    b.end = p;
+    if (kind === K_CONTAINER_DIRECTIVE) {
+      b.fenceLength = colons;
+      b.fenceOffset = fenceOffset;
+    }
+    this.advanceOffset(end - this.offset, false);
+    return b;
+  }
+
+  /**
+   * A line inside a container directive. Returns true when it is the closing fence (up to
+   * 3 spaces, at least as many colons as the opener, nothing else), which closes the
+   * container and everything open inside it. Otherwise strips the opener's indentation.
+   */
+  private parseContainerPrefix(b: BlockState): boolean {
+    const s = this.s;
+    const fns = this.firstNonspace;
+    if (this.indent <= 3 && this.peek(fns) === 58) {
+      let q = fns;
+      while (q < this.lineEnd && s.charCodeAt(q) === 58) q++;
+      if (q - fns >= b.fenceLength && restIsBlank(s, q, this.lineEnd)) {
+        this.advanceOffset(q - this.offset, false);
+        b.end = q;
+        while (this.current !== b) this.current = this.finalize(this.current);
+        this.current = this.finalize(b);
+        return true;
+      }
+    }
+    let i = b.fenceOffset;
+    while (i > 0 && isSpaceOrTab(this.peek(this.offset))) {
+      this.advanceOffset(1, true);
+      i--;
+    }
+    return false;
   }
 
   /**
@@ -693,6 +785,7 @@ export class BlockParser {
       k !== K_HEADING &&
       k !== K_THEMATIC &&
       k !== K_TABLE &&
+      k !== K_LEAF_DIRECTIVE &&
       !(k === K_CODE && container.fenced) &&
       !(k === K_ITEM && container.children.length === 0 && container.startLine === this.lineNumber);
     for (let p = container.parent; p !== null; p = p.parent) p.lastLineBlank = false;
@@ -702,7 +795,8 @@ export class BlockParser {
       current !== lastMatched &&
       container === lastMatched &&
       !blank &&
-      current.kind === K_PARAGRAPH
+      current.kind === K_PARAGRAPH &&
+      !containerDirectiveBetween(current, lastMatched)
     ) {
       // Lazy continuation line.
       this.addLine(current);
@@ -745,6 +839,17 @@ export class BlockParser {
     if (n !== orig && n >= start && isSpaceOrTab(s.charCodeAt(n))) e = trimEnd(s, start, n);
     return e;
   }
+}
+
+/**
+ * Whether an open container directive lies between `current` and `ancestor`: lazy lines
+ * never continue a paragraph inside one (micromark's nonLazyLine).
+ */
+function containerDirectiveBetween(current: BlockState, ancestor: BlockState): boolean {
+  for (let p = current.parent; p !== null && p !== ancestor; p = p.parent) {
+    if (p.kind === K_CONTAINER_DIRECTIVE) return true;
+  }
+  return false;
 }
 
 /** cmark_isspace: space, tab, LF, VT, FF, CR. */

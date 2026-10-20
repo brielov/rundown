@@ -23,17 +23,26 @@ import {
   link,
   strong,
   text,
+  textDirective,
   type Definition,
   type FootnoteDefinition,
   type Inline,
 } from "../ast.ts";
 import type { LeafText } from "../block/content.ts";
+import {
+  attributePairs,
+  attributesFrom,
+  scanDirectiveAttributes,
+  scanDirectiveLabel,
+  scanDirectiveName,
+} from "../directives/scan.ts";
 import { findEmails, isSpaceChar as isCmarkSpace, matchUrl, matchWww } from "../gfm/autolink.ts";
 import type { EmojiTable } from "../options.ts";
 import {
   codePointAt,
   codePointBefore,
   isAsciiPunct,
+  isLetterOrNumber,
   isPunctuation,
   isUnicodeWhitespace,
 } from "../util/chars.ts";
@@ -86,7 +95,17 @@ export interface InlineConfig {
   autolinks: boolean;
   /** Emoji shortcode table, or null when emoji are disabled. */
   emoji: EmojiTable | null;
+  /** D1: text directives can't start right after a letter or digit. */
+  strictTextDirectives: boolean;
 }
+
+/** State shared by a parser and the child parsers it uses for directive labels. */
+interface Shared {
+  /** Footnotes are numbered by first reference, document-wide. */
+  footnoteCount: number;
+}
+
+const NO_ATTRIBUTES: Record<string, string> = Object.freeze(Object.create(null));
 
 export class InlineParser {
   private readonly source: string;
@@ -94,9 +113,12 @@ export class InlineParser {
   private readonly footnotes: Map<string, FootnoteDefinition> | null;
   private readonly autolinks: boolean;
   private readonly emoji: EmojiTable | null;
+  private readonly strict: boolean;
   private readonly trig = new Uint8Array(128);
-  /** Next footnote number (footnotes are numbered by first reference). */
-  private footnoteCount = 0;
+  private readonly config: InlineConfig;
+  private readonly shared: Shared;
+  /** Child parser for directive labels (created on first use; it has its own child). */
+  private sub: InlineParser | null = null;
 
   // Current leaf.
   private t = "";
@@ -147,7 +169,10 @@ export class InlineParser {
   private skipDecl = false;
   private skipCdata = false;
 
-  constructor(config: InlineConfig) {
+  constructor(config: InlineConfig, shared: Shared = { footnoteCount: 0 }) {
+    this.config = config;
+    this.shared = shared;
+    this.strict = config.strictTextDirectives;
     this.source = config.source;
     this.definitions = config.definitions;
     this.footnotes = config.footnotes;
@@ -170,14 +195,18 @@ export class InlineParser {
       trig[46] = T_DOT;
       trig[58] = T_COLON;
     }
-    if (config.emoji !== null) trig[58] = T_COLON;
+    // `:` also starts emoji shortcodes and text directives (always on).
+    trig[58] = T_COLON;
   }
 
-  /** Parses `leaf.text[from, …)` (right-trimmed) and appends the nodes to `out`. */
-  parse(leaf: LeafText, from: number, out: Inline[]): void {
+  /**
+   * Parses `leaf.text[from, limit)` and appends the nodes to `out`. Block content is
+   * right-trimmed first (cmark); directive labels are parsed as they are (`trim = false`).
+   */
+  parse(leaf: LeafText, from: number, out: Inline[], limit = leaf.text.length, trim = true): void {
     const t = leaf.text;
-    let end = t.length;
-    while (end > from && isSpaceChar(t.charCodeAt(end - 1))) end--;
+    let end = limit;
+    if (trim) while (end > from && isSpaceChar(t.charCodeAt(end - 1))) end--;
     if (end <= from) return;
     this.t = t;
     this.end = end;
@@ -586,7 +615,72 @@ export class InlineParser {
       const r = this.handleEmoji(textStart, pos);
       if (r >= 0) return r;
     }
-    return ~(pos + 1);
+    return this.handleTextDirective(textStart, pos);
+  }
+
+  /** Text directive `:name[label]{attributes}` (micromark-extension-directive's directiveText). */
+  private handleTextDirective(textStart: number, pos: number): number {
+    const t = this.t;
+    const end = this.end;
+    if (pos > this.from) {
+      const prev = codePointBefore(t, pos);
+      if (prev === 58) {
+        // Not after a colon, unless that colon was escaped (`\\:`).
+        const last = this.tail;
+        const escaped =
+          textStart === pos &&
+          last >= 0 &&
+          this.kind[last] === I_LIT &&
+          this.ie[last] === pos &&
+          t.charCodeAt(pos - 2) === 92;
+        if (!escaped) return ~(pos + 1);
+      } else if (this.strict && isLetterOrNumber(prev)) {
+        return ~(pos + 1);
+      }
+    }
+    const nameEnd = scanDirectiveName(t, pos + 1, end);
+    // A name directly followed by `:` is an emoji shortcode, never a directive.
+    if (nameEnd < 0 || (nameEnd < end && t.charCodeAt(nameEnd) === 58)) return ~(pos + 1);
+    let p = nameEnd;
+    let labelStart = -1;
+    let labelEnd = -1;
+    if (p < end && t.charCodeAt(p) === 91) {
+      const e = scanDirectiveLabel(t, p, end, false);
+      if (e >= 0) {
+        labelStart = p + 1;
+        labelEnd = e - 1;
+        p = e;
+      }
+    }
+    let attributes = NO_ATTRIBUTES;
+    if (p < end && t.charCodeAt(p) === 123) {
+      const e = scanDirectiveAttributes(t, p, end, false);
+      if (e >= 0) {
+        attributes = attributesFrom(attributePairs);
+        p = e;
+      }
+    }
+    this.flushText(textStart, pos);
+    const label = labelStart >= 0 ? this.parseLabel(this.leaf!, labelStart, labelEnd) : [];
+    const node = textDirective(
+      this.src(pos),
+      this.src(p),
+      t.slice(pos + 1, nameEnd),
+      attributes === NO_ATTRIBUTES ? Object.create(null) : attributes,
+      label,
+    );
+    this.addItem(I_NODE, pos, p, node);
+    return p;
+  }
+
+  /** Inline content of a directive label `leaf.text[start, end)`, with a child parser. */
+  parseLabel(leaf: LeafText, start: number, end: number): Inline[] {
+    const out: Inline[] = [];
+    if (end > start) {
+      this.sub ??= new InlineParser(this.config, this.shared);
+      this.sub.parse(leaf, start, out, end, false);
+    }
+    return out;
   }
 
   /** `:name:` with a name in the emoji table (names: ASCII letters, digits, `_`, `+`, `-`). */
@@ -966,7 +1060,7 @@ export class InlineParser {
     if (def === undefined) {
       this.addItem(I_LIT, start, pos + 1, replaceNul(`[^${raw}]`));
     } else {
-      if (def.index === 0) def.index = ++this.footnoteCount;
+      if (def.index === 0) def.index = ++this.shared.footnoteCount;
       const occurrence = ++def.referenceCount;
       this.addItem(
         I_NODE,
