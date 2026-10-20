@@ -1,6 +1,7 @@
 // Open/closed block state during the block pass. Every block kind shares this one class so
 // all states have the same shape; kind-specific fields are simply unused elsewhere.
 import type { Definition, TableAlign } from "../ast.ts";
+import type { BlockExtension } from "../extension.ts";
 
 export const K_DOCUMENT = 0;
 export const K_BLOCKQUOTE = 1;
@@ -14,10 +15,10 @@ export const K_THEMATIC = 8;
 export const K_TABLE = 9;
 export const K_TABLE_ROW = 10;
 export const K_FOOTNOTE = 11;
-/** `::name` leaf directive. */
-export const K_LEAF_DIRECTIVE = 12;
-/** `:::name` container directive. */
-export const K_CONTAINER_DIRECTIVE = 13;
+/** A leaf block from a block extension (e.g. `::name` leaf directives). */
+export const K_EXT_LEAF = 12;
+/** A container block from a block extension (e.g. `:::name` container directives). */
+export const K_EXT_CONTAINER = 13;
 
 export class BlockState {
   kind: number;
@@ -76,12 +77,9 @@ export class BlockState {
   /** The AST node, created before inline parsing so references can resolve. */
   node: unknown = null;
 
-  // Leaf and container directives (containers reuse fenceLength/fenceOffset).
-  name = "";
-  attributes: Record<string, string> | null = null;
-  /** Label source range; -1 when there is no label. */
-  labelStart = -1;
-  labelEnd = -1;
+  // Extension blocks.
+  ext: BlockExtension | null = null;
+  extState: unknown = null;
 
   constructor(kind: number, parent: BlockState | null, start: number, startLine: number) {
     this.kind = kind;
@@ -103,7 +101,7 @@ export function canContain(parentKind: number, childKind: number): boolean {
     case K_BLOCKQUOTE:
     case K_ITEM:
     case K_FOOTNOTE:
-    case K_CONTAINER_DIRECTIVE:
+    case K_EXT_CONTAINER:
       return childKind !== K_ITEM && childKind !== K_TABLE_ROW;
     case K_LIST:
       return childKind === K_ITEM;
@@ -113,5 +111,5 @@ export function canContain(parentKind: number, childKind: number): boolean {
 }
 
 export function acceptsLines(kind: number): boolean {
-  return kind === K_PARAGRAPH || kind === K_HEADING || kind === K_CODE;
+  return kind === K_PARAGRAPH || kind === K_HEADING || kind === K_CODE || kind === K_EXT_LEAF;
 }

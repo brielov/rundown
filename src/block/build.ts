@@ -7,16 +7,17 @@ import {
   footnoteDefinition,
   heading,
   htmlBlock,
-  leafDirective,
   list,
   listItem,
   paragraph,
   root,
+  text,
   table,
   tableCell,
   tableRow,
   thematicBreak,
   type Block,
+  type DirectiveNode,
   type FootnoteDefinition,
   type Inline,
   type ListItem,
@@ -24,6 +25,8 @@ import {
   type TableCell,
   type TableRow,
 } from "../ast.ts";
+import { recordRanges, type DirectiveRecord } from "../directives/registry.ts";
+import type { BlockExtension, FinishedBlock, InlineExtension } from "../extension.ts";
 import { scanTaskMarker, taskChecked } from "../gfm/footnote.ts";
 import { cellText } from "../gfm/table.ts";
 import { InlineParser } from "../inline/parser.ts";
@@ -36,12 +39,12 @@ import {
   type BlockState,
   K_BLOCKQUOTE,
   K_CODE,
-  K_CONTAINER_DIRECTIVE,
+  K_EXT_CONTAINER,
+  K_EXT_LEAF,
   K_FOOTNOTE,
   K_HEADING,
   K_HTML,
   K_ITEM,
-  K_LEAF_DIRECTIVE,
   K_LIST,
   K_PARAGRAPH,
   K_TABLE,
@@ -103,17 +106,32 @@ function skipLeadingSpace(t: string, from: number): number {
   return from;
 }
 
+/** Everything the tree builder needs besides the block states (compiled once per parser). */
+export interface BuildConfig {
+  options: ResolvedOptions;
+  inline: readonly InlineExtension[];
+  /** Directive recording for the registry, or null. */
+  record: DirectiveRecord | null;
+}
+
+function isDirective(node: Block): node is Block & DirectiveNode {
+  return node.type === "leafDirective" || node.type === "containerDirective";
+}
+
 class TreeBuilder {
   private readonly s: string;
   private readonly p: BlockParser;
   private readonly options: ResolvedOptions;
   private readonly inline: InlineParser;
+  private readonly record: DirectiveRecord | null;
   readonly tree: Root;
 
-  constructor(p: BlockParser, options: ResolvedOptions) {
+  constructor(p: BlockParser, config: BuildConfig) {
+    const options = config.options;
     this.p = p;
     this.s = p.s;
     this.options = options;
+    this.record = config.record;
     const tree = root(p.s, []);
     tree.definitions = p.definitions;
     // Footnote definitions get their nodes up front so references resolve in one pass;
@@ -131,7 +149,8 @@ class TreeBuilder {
       footnotes: options.footnotes ? tree.footnotes : null,
       strikethrough: options.strikethrough,
       autolinks: options.autolinks,
-      emoji: options.emoji,
+      extensions: config.inline,
+      record: config.record,
       strictTextDirectives: options.strictTextDirectives,
     });
   }
@@ -205,14 +224,43 @@ class TreeBuilder {
     return table(c.start, c.end, c.align!, rows);
   }
 
-  /** Inline content of a leaf/container directive label (a single-line source range). */
-  private directiveLabel(c: BlockState): Inline[] {
-    if (c.labelStart < 0) return [];
+  /** Inline content of a single-line source range, unparsed-trimmed (directive labels). */
+  private inlineRange(start: number, end: number): Inline[] {
     const leaf = new LeafText();
-    leaf.text = this.s.slice(c.labelStart, c.labelEnd);
-    leaf.base = c.labelStart;
+    leaf.text = this.s.slice(start, end);
+    leaf.base = start;
     leaf.lineCount = 1;
     return this.inline.parseLabel(leaf, 0, leaf.text.length);
+  }
+
+  /** Builds an extension block's node (`children` for containers). Never throws. */
+  private finishExtension(b: BlockState, children: Block[]): Block {
+    const lines: [number, number][] = [];
+    const l = b.lines;
+    if (l !== null) for (let i = 0; i < l.length; i += 3) lines.push([l[i]!, l[i + 1]!]);
+    const block: FinishedBlock = {
+      source: this.s,
+      start: b.start,
+      end: b.end,
+      lines,
+      children,
+      parseInline: (start, end) => this.inlineRange(start, end),
+    };
+    try {
+      return (b.ext as BlockExtension).finish(b.extState, block);
+    } catch {
+      // A failing extension leaves its source as a paragraph.
+      return paragraph(b.start, b.end, [text(b.start, b.end, this.s.slice(b.start, b.end))]);
+    }
+  }
+
+  /** Records a directive block node for the registry (with attribute ranges, if known). */
+  private recordBlock(node: Block, array: Block[], index: number, state: unknown): void {
+    const record = this.record;
+    if (record === null || !isDirective(node)) return;
+    record.add(node, array, index);
+    const st = state as { pairs?: string[] | null; ranges?: number[] | null } | null;
+    if (st?.pairs) recordRanges(record, node, st.pairs, st.ranges!, (o) => o);
   }
 
   /** Task marker offset in an item's first paragraph, or -1. Sets the item's `checked`. */
@@ -229,6 +277,9 @@ class TreeBuilder {
     const states: BlockState[] = [p.root];
     const indices: number[] = [0];
     const outs: Block[][] = [this.tree.children];
+    // Extension containers are finished after their children: their slot in the parent.
+    const slotArrays: (Block[] | null)[] = [null];
+    const slotIndices: number[] = [-1];
 
     while (states.length > 0) {
       const top = states.length - 1;
@@ -243,6 +294,13 @@ class TreeBuilder {
         states.pop();
         indices.pop();
         outs.pop();
+        const slotArray = slotArrays.pop()!;
+        const slotIndex = slotIndices.pop()!;
+        if (slotArray !== null) {
+          const node = this.finishExtension(b, out);
+          slotArray[slotIndex] = node;
+          this.recordBlock(node, slotArray, slotIndex, b.extState);
+        }
         continue;
       }
       indices[top] = i + 1;
@@ -267,37 +325,42 @@ class TreeBuilder {
         case K_TABLE:
           out.push(this.tableNode(c));
           break;
-        case K_LEAF_DIRECTIVE:
-          out.push(leafDirective(c.start, c.end, c.name, c.attributes!, this.directiveLabel(c)));
-          break;
-        case K_CONTAINER_DIRECTIVE: {
-          const label = this.directiveLabel(c);
-          const node = containerDirective(
-            c.start,
-            c.end,
-            "directive",
-            c.name,
-            c.attributes!,
-            label,
-            [],
-          );
+        case K_EXT_LEAF: {
+          const node = this.finishExtension(c, []);
           out.push(node);
-          states.push(c);
-          indices.push(0);
-          outs.push(node.children);
+          this.recordBlock(node, out, out.length - 1, c.extState);
           break;
         }
+        case K_EXT_CONTAINER:
+          out.push(null as unknown as Block); // filled when its children are done
+          states.push(c);
+          indices.push(0);
+          outs.push([]);
+          slotArrays.push(out);
+          slotIndices.push(out.length - 1);
+          break;
         case K_BLOCKQUOTE: {
           const type = b === p.root && this.options.alerts ? this.alertType(c) : null;
           if (type !== null) {
             // GitHub alert: the same concept as a `:::type` container directive.
-            const node = containerDirective(c.start, c.end, "alert", type, {}, [], []);
+            const node = containerDirective(
+              c.start,
+              c.end,
+              "alert",
+              type,
+              Object.create(null),
+              [],
+              [],
+            );
             out.push(node);
+            if (this.record !== null) this.record.add(node, out, out.length - 1);
             const first = c.children[0]!;
             if (first.lines!.length > 3) this.paragraphNode(first, node.children, -1, 1);
             states.push(c);
             indices.push(1);
             outs.push(node.children);
+            slotArrays.push(null);
+            slotIndices.push(-1);
             break;
           }
           const node = blockquote(c.start, c.end, []);
@@ -305,6 +368,8 @@ class TreeBuilder {
           states.push(c);
           indices.push(0);
           outs.push(node.children);
+          slotArrays.push(null);
+          slotIndices.push(-1);
           break;
         }
         case K_FOOTNOTE: {
@@ -313,6 +378,8 @@ class TreeBuilder {
           states.push(c);
           indices.push(0);
           outs.push(node.children);
+          slotArrays.push(null);
+          slotIndices.push(-1);
           break;
         }
         case K_LIST: {
@@ -328,6 +395,8 @@ class TreeBuilder {
           states.push(c);
           indices.push(0);
           outs.push(node.children as unknown as Block[]);
+          slotArrays.push(null);
+          slotIndices.push(-1);
           break;
         }
         case K_ITEM: {
@@ -337,6 +406,8 @@ class TreeBuilder {
           states.push(c);
           indices.push(0);
           outs.push(node.children);
+          slotArrays.push(null);
+          slotIndices.push(-1);
           break;
         }
       }
@@ -345,6 +416,6 @@ class TreeBuilder {
   }
 }
 
-export function buildTree(p: BlockParser, options: ResolvedOptions): Root {
-  return new TreeBuilder(p, options).build();
+export function buildTree(p: BlockParser, config: BuildConfig): Root {
+  return new TreeBuilder(p, config).build();
 }

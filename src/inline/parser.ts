@@ -13,7 +13,6 @@
 // flushed and items added), or `~p` (< 0) to keep everything up to `p` as literal text.
 import {
   del,
-  emoji,
   emphasis,
   footnoteReference,
   htmlInline,
@@ -29,15 +28,18 @@ import {
   type Inline,
 } from "../ast.ts";
 import type { LeafText } from "../block/content.ts";
+import type { DirectiveRecord } from "../directives/registry.ts";
+import { recordRanges } from "../directives/registry.ts";
 import {
   attributePairs,
+  attributeRanges,
   attributesFrom,
   scanDirectiveAttributes,
   scanDirectiveLabel,
   scanDirectiveName,
 } from "../directives/scan.ts";
+import type { BuiltinInline, InlineContext, InlineExtension } from "../extension.ts";
 import { findEmails, isSpaceChar as isCmarkSpace, matchUrl, matchWww } from "../gfm/autolink.ts";
-import type { EmojiTable } from "../options.ts";
 import {
   codePointAt,
   codePointBefore,
@@ -71,6 +73,21 @@ const T_CLOSE_BRACKET = 8;
 const T_BANG = 9;
 const T_DOT = 10;
 const T_COLON = 11;
+/** A character only extensions trigger on. */
+const T_EXT = 64;
+
+// Built-in names (for `before`) → their trigger characters.
+const BUILTIN_TRIGGERS: Record<BuiltinInline, string> = {
+  lineBreak: "\n",
+  codeSpan: "`",
+  escape: "\\",
+  entity: "&",
+  autolinkOrHtml: "<",
+  emphasis: "*_~",
+  link: "[]!",
+  autolinkLiteral: ".:",
+  colon: ":",
+};
 
 // Item kinds.
 const I_TEXT = 0; // raw text t[s, e)
@@ -93,8 +110,10 @@ export interface InlineConfig {
   footnotes: Map<string, FootnoteDefinition> | null;
   strikethrough: boolean;
   autolinks: boolean;
-  /** Emoji shortcode table, or null when emoji are disabled. */
-  emoji: EmojiTable | null;
+  /** Inline syntax extensions, in priority order. */
+  extensions: readonly InlineExtension[];
+  /** Records directive nodes for the registry; null when no registry runs. */
+  record: DirectiveRecord | null;
   /** D1: text directives can't start right after a letter or digit. */
   strictTextDirectives: boolean;
 }
@@ -112,7 +131,15 @@ export class InlineParser {
   private readonly definitions: Map<string, Definition>;
   private readonly footnotes: Map<string, FootnoteDefinition> | null;
   private readonly autolinks: boolean;
-  private readonly emoji: EmojiTable | null;
+  private readonly record: DirectiveRecord | null;
+  /** Per char: 1 = extensions run before the built-in, 2 = after, 3 = both. */
+  private readonly extMask = new Uint8Array(128);
+  private readonly extBefore: (InlineExtension[] | undefined)[] = [];
+  private readonly extAfter: (InlineExtension[] | undefined)[] = [];
+  private readonly ctx: InlineContext;
+  /** Pending-text start for the extension call in progress (advanced by `ctx.add`). */
+  private extTextStart = 0;
+  private extAdded = false;
   private readonly strict: boolean;
   private readonly trig = new Uint8Array(128);
   private readonly config: InlineConfig;
@@ -177,7 +204,7 @@ export class InlineParser {
     this.definitions = config.definitions;
     this.footnotes = config.footnotes;
     this.autolinks = config.autolinks;
-    this.emoji = config.emoji;
+    this.record = config.record;
     const trig = this.trig;
     trig[10] = T_NEWLINE;
     trig[96] = T_BACKTICK;
@@ -195,8 +222,69 @@ export class InlineParser {
       trig[46] = T_DOT;
       trig[58] = T_COLON;
     }
-    // `:` also starts emoji shortcodes and text directives (always on).
+    // `:` also starts text directives (always on).
     trig[58] = T_COLON;
+    for (const ext of config.extensions) {
+      const builtinChars = ext.before !== undefined ? BUILTIN_TRIGGERS[ext.before] : "";
+      for (let i = 0; i < ext.triggers.length; i++) {
+        const c = ext.triggers.charCodeAt(i);
+        if (c >= 128) continue; // triggers are ASCII
+        const before = builtinChars.includes(ext.triggers[i]!);
+        const lists = before ? this.extBefore : this.extAfter;
+        (lists[c] ??= []).push(ext);
+        this.extMask[c]! |= before ? 1 : 2;
+        if (trig[c] === 0) trig[c] = T_EXT;
+      }
+    }
+    this.ctx = this.makeContext();
+  }
+
+  private makeContext(): InlineContext {
+    // One object per parser; its getters read the current parse state.
+    // oxlint-disable-next-line typescript/no-this-alias
+    const p = this;
+    return {
+      get text() {
+        return p.t;
+      },
+      get end() {
+        return p.end;
+      },
+      get textStart() {
+        return p.extTextStart;
+      },
+      get inBracket() {
+        return p.lastBracket >= 0;
+      },
+      sourceOffset: (offset) => p.src(offset),
+      parseInline: (start, end) => p.parseLabel(p.leaf!, start, end),
+      add(node, start, end) {
+        if (start < p.extTextStart) start = p.extTextStart;
+        p.flushText(p.extTextStart, start);
+        p.addItem(I_NODE, start, end, node);
+        p.extTextStart = end;
+        p.extAdded = true;
+      },
+    };
+  }
+
+  /** Runs extensions at `pos`; returns the position after a match, or -1. */
+  private runExtensions(list: readonly InlineExtension[], textStart: number, pos: number): number {
+    for (const ext of list) {
+      this.extTextStart = textStart;
+      this.extAdded = false;
+      let r: number;
+      try {
+        r = ext.tokenize(this.ctx, pos);
+      } catch {
+        r = -1; // extensions never make parsing throw
+      }
+      if (r > pos || (r === pos && this.extAdded)) {
+        if (!this.extAdded) this.flushText(textStart, pos);
+        return r;
+      }
+    }
+    return -1;
   }
 
   /**
@@ -231,45 +319,52 @@ export class InlineParser {
         pos++;
         continue;
       }
-      let r: number;
-      switch (trig[c]) {
-        case T_NEWLINE:
-          r = this.handleNewline(textStart, pos);
-          break;
-        case T_BACKTICK:
-          r = this.handleBackticks(textStart, pos);
-          break;
-        case T_BACKSLASH:
-          r = this.handleBackslash(textStart, pos);
-          break;
-        case T_AMP:
-          r = this.handleEntity(textStart, pos);
-          break;
-        case T_LT:
-          r = this.handlePointyBrace(textStart, pos);
-          break;
-        case T_DELIM:
-          r = this.handleDelim(textStart, pos, c);
-          break;
-        case T_OPEN_BRACKET:
-          this.flushText(textStart, pos);
-          this.pushBracket(this.addItem(I_BRACKET, pos, pos + 1, null), pos + 1, false);
-          r = pos + 1;
-          break;
-        case T_CLOSE_BRACKET:
-          r = this.handleCloseBracket(textStart, pos);
-          break;
-        case T_BANG:
-          r = this.handleBang(textStart, pos);
-          break;
-        case T_DOT:
-          r = this.handleWww(textStart, pos);
-          break;
-        case T_COLON:
-          r = this.handleColon(textStart, pos);
-          break;
-        default:
-          r = ~(pos + 1);
+      let r = -1;
+      const ext = this.extMask[c]!;
+      if ((ext & 1) !== 0) r = this.runExtensions(this.extBefore[c]!, textStart, pos);
+      if (r < 0)
+        switch (trig[c]) {
+          case T_NEWLINE:
+            r = this.handleNewline(textStart, pos);
+            break;
+          case T_BACKTICK:
+            r = this.handleBackticks(textStart, pos);
+            break;
+          case T_BACKSLASH:
+            r = this.handleBackslash(textStart, pos);
+            break;
+          case T_AMP:
+            r = this.handleEntity(textStart, pos);
+            break;
+          case T_LT:
+            r = this.handlePointyBrace(textStart, pos);
+            break;
+          case T_DELIM:
+            r = this.handleDelim(textStart, pos, c);
+            break;
+          case T_OPEN_BRACKET:
+            this.flushText(textStart, pos);
+            this.pushBracket(this.addItem(I_BRACKET, pos, pos + 1, null), pos + 1, false);
+            r = pos + 1;
+            break;
+          case T_CLOSE_BRACKET:
+            r = this.handleCloseBracket(textStart, pos);
+            break;
+          case T_BANG:
+            r = this.handleBang(textStart, pos);
+            break;
+          case T_DOT:
+            r = this.handleWww(textStart, pos);
+            break;
+          case T_COLON:
+            r = this.handleColon(textStart, pos);
+            break;
+          default:
+            r = ~(pos + 1);
+        }
+      if (r < 0 && (ext & 2) !== 0) {
+        const e = this.runExtensions(this.extAfter[c]!, textStart, pos);
+        if (e >= 0) r = e;
       }
       if (r >= 0) {
         pos = r;
@@ -611,10 +706,6 @@ export class InlineParser {
       const r = this.handleUrl(textStart, pos);
       if (r >= 0) return r;
     }
-    if (this.emoji !== null) {
-      const r = this.handleEmoji(textStart, pos);
-      if (r >= 0) return r;
-    }
     return this.handleTextDirective(textStart, pos);
   }
 
@@ -653,10 +744,17 @@ export class InlineParser {
       }
     }
     let attributes = NO_ATTRIBUTES;
+    let pairs: string[] | null = null;
+    let ranges: number[] | null = null;
     if (p < end && t.charCodeAt(p) === 123) {
       const e = scanDirectiveAttributes(t, p, end, false);
       if (e >= 0) {
         attributes = attributesFrom(attributePairs);
+        // Copy now: parsing the label below reuses the scanner's output arrays.
+        if (this.record !== null) {
+          pairs = attributePairs.slice();
+          ranges = attributeRanges.slice();
+        }
         p = e;
       }
     }
@@ -669,6 +767,7 @@ export class InlineParser {
       attributes === NO_ATTRIBUTES ? Object.create(null) : attributes,
       label,
     );
+    if (pairs !== null) recordRanges(this.record!, node, pairs, ranges!, (o) => this.src(o));
     this.addItem(I_NODE, pos, p, node);
     return p;
   }
@@ -681,35 +780,6 @@ export class InlineParser {
       this.sub.parse(leaf, start, out, end, false);
     }
     return out;
-  }
-
-  /** `:name:` with a name in the emoji table (names: ASCII letters, digits, `_`, `+`, `-`). */
-  private handleEmoji(textStart: number, pos: number): number {
-    const t = this.t;
-    const end = this.end;
-    let p = pos + 1;
-    while (p < end && p - pos <= 64) {
-      const c = t.charCodeAt(p);
-      if (
-        (c >= 97 && c <= 122) ||
-        (c >= 65 && c <= 90) ||
-        (c >= 48 && c <= 57) ||
-        c === 95 ||
-        c === 43 ||
-        c === 45
-      )
-        p++;
-      else break;
-    }
-    if (p === pos + 1 || p >= end || t.charCodeAt(p) !== 58) return ~(pos + 1);
-    const name = t.slice(pos + 1, p);
-    const table = this.emoji!;
-    if (!Object.hasOwn(table, name)) return ~(pos + 1);
-    const value = table[name];
-    if (typeof value !== "string") return ~(pos + 1);
-    this.flushText(textStart, pos);
-    this.addItem(I_NODE, pos, p + 1, emoji(this.src(pos), this.src(p + 1), name, value));
-    return p + 1;
   }
 
   /** GFM `http://`, `https://` and `ftp://` literals, detected at the `:`. */
@@ -1181,6 +1251,8 @@ export class InlineParser {
         this.flushPending();
         const node = this.val[i] as Inline;
         o.push(node);
+        if (this.record !== null && node.type === "textDirective")
+          this.record.add(node, o, o.length - 1);
         if (k === I_WRAP && this.fc[i]! >= 0) {
           cursors.push(this.fc[i]!);
           outs.push((node as { children: Inline[] }).children);

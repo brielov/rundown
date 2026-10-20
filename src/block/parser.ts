@@ -3,13 +3,7 @@
 // All parse state lives in fields; no closures, no per-line allocation beyond block states
 // and their line ranges.
 import type { Definition, TableAlign } from "../ast.ts";
-import {
-  attributePairs,
-  attributesFrom,
-  scanDirectiveAttributes,
-  scanDirectiveLabel,
-  scanDirectiveName,
-} from "../directives/scan.ts";
+import type { BlockContinue, BlockExtension, BlockLine } from "../extension.ts";
 import { footnoteLabelEnd, scanFootnoteDefinition } from "../gfm/footnote.ts";
 import { cellAlign, parseTableRow, scanTableStart } from "../gfm/table.ts";
 import type { ResolvedOptions } from "../options.ts";
@@ -34,13 +28,13 @@ import {
   canContain,
   K_BLOCKQUOTE,
   K_CODE,
-  K_CONTAINER_DIRECTIVE,
   K_DOCUMENT,
+  K_EXT_CONTAINER,
+  K_EXT_LEAF,
   K_FOOTNOTE,
   K_HEADING,
   K_HTML,
   K_ITEM,
-  K_LEAF_DIRECTIVE,
   K_LIST,
   K_PARAGRAPH,
   K_TABLE,
@@ -66,6 +60,9 @@ export class BlockParser {
   readonly s: string;
   readonly len: number;
   readonly options: ResolvedOptions;
+  /** Block extensions by trigger char (first non-space character). */
+  private readonly blockExt: (BlockExtension[] | undefined)[] = [];
+  private readonly line: BlockLine;
   /** Footnote definitions in document order. */
   readonly footnotes: BlockState[] = [];
   readonly root: BlockState;
@@ -99,7 +96,14 @@ export class BlockParser {
   private lmMarker = 0;
   private lmStart = 0;
 
-  constructor(s: string, options: ResolvedOptions) {
+  constructor(s: string, options: ResolvedOptions, extensions: readonly BlockExtension[] = []) {
+    for (const ext of extensions) {
+      for (let i = 0; i < ext.triggers.length; i++) {
+        const c = ext.triggers.charCodeAt(i);
+        if (c < 128) (this.blockExt[c] ??= []).push(ext);
+      }
+    }
+    this.line = this.makeLine();
     this.s = s;
     this.len = s.length;
     this.options = options;
@@ -333,11 +337,13 @@ export class BlockParser {
           if (parseTableRow(this.s, this.firstNonspace, this.lineEnd, this.cells) === 0)
             return container.parent;
           break;
-        case K_CONTAINER_DIRECTIVE:
-          if (this.parseContainerPrefix(container)) return null; // closing fence
+        case K_EXT_LEAF:
+        case K_EXT_CONTAINER: {
+          const r = this.extContinue(container);
+          if (r === 2) return null; // closed: the line is consumed
+          if (r === 0) return container.parent;
           break;
-        case K_LEAF_DIRECTIVE:
-          return container.parent;
+        }
         case K_FOOTNOTE:
           // Continues with 4 columns of indent, or on a completely empty line.
           if (this.indent >= 4) this.advanceOffset(4, true);
@@ -453,7 +459,7 @@ export class BlockParser {
     let contKind = container.kind;
     let maybeLazy = this.current.kind === K_PARAGRAPH;
     let depth = 0;
-    while (contKind !== K_CODE && contKind !== K_HTML) {
+    while (contKind !== K_CODE && contKind !== K_HTML && contKind !== K_EXT_LEAF) {
       depth++;
       this.findFirstNonspace();
       const indented = this.indent >= CODE_INDENT;
@@ -544,7 +550,9 @@ export class BlockParser {
       } else {
         // Extension block starts (cmark-gfm tries these last).
         let opened: BlockState | null = null;
-        if (!indented && c === 58) opened = this.tryDirective(container);
+        if (!indented && c < 128 && this.blockExt[c] !== undefined) {
+          opened = this.tryExtensions(container, contKind, this.blockExt[c]!);
+        }
         if (opened === null && !indented && this.options.tables) {
           if (contKind === K_PARAGRAPH) opened = this.tryTableHeader(container);
           else if (contKind === K_TABLE) opened = this.tryTableRow(container);
@@ -612,81 +620,93 @@ export class BlockParser {
     return item;
   }
 
-  /**
-   * `::name[label]{attributes}` (leaf) or `:::name[label]{attributes}` (container) on a line of
-   * its own (micromark-extension-directive). Both can interrupt a paragraph.
-   */
-  private tryDirective(container: BlockState): BlockState | null {
-    const s = this.s;
-    const fns = this.firstNonspace;
-    const end = this.lineEnd;
-    let colons = 0;
-    while (fns + colons < end && s.charCodeAt(fns + colons) === 58) colons++;
-    if (colons < 2) return null;
-    const nameStart = fns + colons;
-    const nameEnd = scanDirectiveName(s, nameStart, end);
-    if (nameEnd < 0) return null;
-    let p = nameEnd;
-    let labelStart = -1;
-    let labelEnd = -1;
-    if (p < end && s.charCodeAt(p) === 91) {
-      const e = scanDirectiveLabel(s, p, end, true);
-      if (e >= 0) {
-        labelStart = p + 1;
-        labelEnd = e - 1;
-        p = e;
-      }
-    }
-    let attributes: Record<string, string> | null = null;
-    if (p < end && s.charCodeAt(p) === 123) {
-      const e = scanDirectiveAttributes(s, p, end, true);
-      if (e >= 0) {
-        attributes = attributesFrom(attributePairs);
-        p = e;
-      }
-    }
-    if (!restIsBlank(s, p, end)) return null;
-    const kind = colons === 2 ? K_LEAF_DIRECTIVE : K_CONTAINER_DIRECTIVE;
-    const fenceOffset = fns - this.offset;
-    const b = this.addChild(container, kind, fns);
-    b.name = s.slice(nameStart, nameEnd);
-    b.attributes = attributes ?? Object.create(null);
-    b.labelStart = labelStart;
-    b.labelEnd = labelEnd;
-    b.end = p;
-    if (kind === K_CONTAINER_DIRECTIVE) {
-      b.fenceLength = colons;
-      b.fenceOffset = fenceOffset;
-    }
-    this.advanceOffset(end - this.offset, false);
-    return b;
+  /** The line view handed to block extensions (reads the live line state). */
+  private makeLine(): BlockLine {
+    // oxlint-disable-next-line typescript/no-this-alias
+    const p = this;
+    return {
+      get source() {
+        return p.s;
+      },
+      get lineStart() {
+        return p.lineStart;
+      },
+      get lineEnd() {
+        return p.lineEnd;
+      },
+      get offset() {
+        return p.offset;
+      },
+      get firstNonspace() {
+        p.findFirstNonspace();
+        return p.firstNonspace;
+      },
+      get indent() {
+        p.findFirstNonspace();
+        return p.indent;
+      },
+      get blank() {
+        p.findFirstNonspace();
+        return p.blank;
+      },
+      advance(columns) {
+        p.advanceOffset(columns, true);
+      },
+      skipRest() {
+        p.advanceOffset(p.lineEnd - p.offset, false);
+      },
+    };
   }
 
-  /**
-   * A line inside a container directive. Returns true when it is the closing fence (up to
-   * 3 spaces, at least as many colons as the opener, nothing else), which closes the
-   * container and everything open inside it. Otherwise strips the opener's indentation.
-   */
-  private parseContainerPrefix(b: BlockState): boolean {
-    const s = this.s;
+  /** Tries block extensions for the line's first character; opens the first that matches. */
+  private tryExtensions(
+    container: BlockState,
+    contKind: number,
+    list: readonly BlockExtension[],
+  ): BlockState | null {
     const fns = this.firstNonspace;
-    if (this.indent <= 3 && this.peek(fns) === 58) {
-      let q = fns;
-      while (q < this.lineEnd && s.charCodeAt(q) === 58) q++;
-      if (q - fns >= b.fenceLength && restIsBlank(s, q, this.lineEnd)) {
-        this.advanceOffset(q - this.offset, false);
-        b.end = q;
-        while (this.current !== b) this.current = this.finalize(this.current);
-        this.current = this.finalize(b);
-        return true;
+    const offset = this.offset;
+    const column = this.column;
+    const partial = this.partiallyConsumedTab;
+    for (const ext of list) {
+      if (contKind === K_PARAGRAPH && ext.interruptsParagraph !== true) continue;
+      let state: unknown;
+      try {
+        state = ext.open(this.line);
+      } catch {
+        state = null; // extensions never make parsing throw
       }
+      if (state !== null && state !== undefined) {
+        const b = this.addChild(container, ext.kind === "leaf" ? K_EXT_LEAF : K_EXT_CONTAINER, fns);
+        b.ext = ext;
+        b.extState = state;
+        b.end = trimEnd(this.s, fns, this.offset > fns ? this.offset : fns);
+        return b;
+      }
+      // Undo whatever the failed opener consumed.
+      this.offset = offset;
+      this.column = column;
+      this.partiallyConsumedTab = partial;
     }
-    let i = b.fenceOffset;
-    while (i > 0 && isSpaceOrTab(this.peek(this.offset))) {
-      this.advanceOffset(1, true);
-      i--;
+    return null;
+  }
+
+  /** A line inside an extension block: 1 continue, 2 closed (line consumed), 0 ended. */
+  private extContinue(b: BlockState): number {
+    let r: BlockContinue;
+    try {
+      r = b.ext!.continue(this.line, b.extState);
+    } catch {
+      r = "end";
     }
-    return false;
+    if (r === "continue") return 1;
+    if (r === "end") return 0;
+    const end = trimEnd(this.s, this.lineStart, this.lineEnd);
+    if (end > b.end) b.end = end;
+    this.advanceOffset(this.lineEnd - this.offset, false);
+    while (this.current !== b) this.current = this.finalize(this.current);
+    this.current = this.finalize(b);
+    return 2;
   }
 
   /**
@@ -785,7 +805,7 @@ export class BlockParser {
       k !== K_HEADING &&
       k !== K_THEMATIC &&
       k !== K_TABLE &&
-      k !== K_LEAF_DIRECTIVE &&
+      k !== K_EXT_LEAF &&
       !(k === K_CODE && container.fenced) &&
       !(k === K_ITEM && container.children.length === 0 && container.startLine === this.lineNumber);
     for (let p = container.parent; p !== null; p = p.parent) p.lastLineBlank = false;
@@ -796,7 +816,7 @@ export class BlockParser {
       container === lastMatched &&
       !blank &&
       current.kind === K_PARAGRAPH &&
-      !containerDirectiveBetween(current, lastMatched)
+      !nonLazyBetween(current, lastMatched)
     ) {
       // Lazy continuation line.
       this.addLine(current);
@@ -806,6 +826,9 @@ export class BlockParser {
 
     if (k === K_CODE) {
       this.addLine(container);
+    } else if (k === K_EXT_LEAF) {
+      // Content lines, raw; the opening line only if something follows the opener.
+      if (!blank || container.startLine !== this.lineNumber) this.addLine(container);
     } else if (k === K_HTML) {
       this.addLine(container);
       const t = container.htmlType;
@@ -842,12 +865,12 @@ export class BlockParser {
 }
 
 /**
- * Whether an open container directive lies between `current` and `ancestor`: lazy lines
- * never continue a paragraph inside one (micromark's nonLazyLine).
+ * Whether an extension container with `lazy: false` (e.g. container directives, like
+ * micromark's nonLazyLine) lies between `current` and `ancestor`.
  */
-function containerDirectiveBetween(current: BlockState, ancestor: BlockState): boolean {
+function nonLazyBetween(current: BlockState, ancestor: BlockState): boolean {
   for (let p = current.parent; p !== null && p !== ancestor; p = p.parent) {
-    if (p.kind === K_CONTAINER_DIRECTIVE) return true;
+    if (p.kind === K_EXT_CONTAINER && p.ext!.lazy === false) return true;
   }
   return false;
 }
