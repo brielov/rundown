@@ -1,13 +1,40 @@
 {
   "name": "markdown-parser",
+  "version": "0.0.0",
   "private": true,
+  "files": [
+    "dist"
+  ],
   "type": "module",
+  "sideEffects": false,
   "module": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./emoji": {
+      "types": "./dist/emoji/index.d.ts",
+      "import": "./dist/emoji/index.js"
+    }
+  },
   "scripts": {
-    "typecheck": "bun check"
+    "typecheck": "bun check && bun check --project tsconfig.src.json",
+    "lint": "oxlint",
+    "test": "bun test",
+    "scoreboard": "bun scripts/scoreboard.ts",
+    "bench": "bun bench/bench.ts",
+    "bench:node": "bun build bench/bench.ts --target=node --outfile=bench/.bench.node.mjs && node bench/.bench.node.mjs",
+    "build": "bun build src/index.ts --outdir=dist --target=browser --format=esm --root=src && tsc -p tsconfig.src.json --noEmit false --emitDeclarationOnly --declaration --rootDir src --outDir dist"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/markdown-it": "^14.2.0",
+    "markdown-it": "^15.0.3",
+    "marked": "^18.1.1",
+    "micromark": "^4.0.3",
+    "micromark-extension-gfm": "^3.0.0",
+    "mitata": "^1.0.34",
     "oxfmt": "^0.74.0",
     "oxlint": "^1.89.0",
     "oxlint-tsgolint": "^7.0.2004"

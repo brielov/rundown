@@ -13,5 +13,6 @@
   "options": {
     "typeAware": true,
     "typeCheck": true
-  }
+  },
+  "ignorePatterns": ["bench/.bench.node.mjs", "test/vendor/**", "dist/**"]
 }
