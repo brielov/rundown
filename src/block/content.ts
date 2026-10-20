@@ -5,12 +5,18 @@
 export class LeafText {
   /** Lines joined with "\n" (no trailing newline). */
   text = "";
-  /** Per line: [textStart, srcStart, extraSpaces, srcEnd]. */
+  /**
+   * When >= 0, the text is a verbatim slice of the source starting here (lines contiguous,
+   * LF-separated, no synthetic spaces) and offsets map by addition.
+   */
+  base = -1;
+  /** Per line: [textStart, srcStart, extraSpaces, srcEnd] (unused when `base >= 0`). */
   map: Int32Array = EMPTY;
   lineCount = 0;
 
   /** Source offset of text offset `c`. Synthetic tab spaces map to the tab itself. */
   toSource(c: number): number {
+    if (this.base >= 0) return this.base + c;
     const map = this.map;
     let lo = 0;
     let hi = this.lineCount - 1;
@@ -38,6 +44,25 @@ export function joinLines(s: string, lines: readonly number[], from = 0): LeafTe
   const out = new LeafText();
   const n = lines.length / 3 - from;
   if (n <= 0) return out;
+  // Contiguous fast path: one slice, identity offsets.
+  let contiguous = true;
+  for (let i = 0; i < n; i++) {
+    const k = (from + i) * 3;
+    if (
+      lines[k + 2]! !== 0 ||
+      (i > 0 && (lines[k]! !== lines[k - 2]! + 1 || s.charCodeAt(lines[k - 2]!) !== 10))
+    ) {
+      contiguous = false;
+      break;
+    }
+  }
+  if (contiguous) {
+    const start = lines[from * 3]!;
+    out.text = s.slice(start, lines[(from + n) * 3 - 2]!);
+    out.base = start;
+    out.lineCount = n;
+    return out;
+  }
   const map = new Int32Array(n * 4);
   let text = "";
   for (let i = 0; i < n; i++) {

@@ -15,7 +15,8 @@ import {
   type ListItem,
   type Root,
 } from "../ast.ts";
-import { parseInlines } from "../inline/parser.ts";
+import { InlineParser } from "../inline/parser.ts";
+import type { ResolvedOptions } from "../options.ts";
 import { replaceNul, unescapeString } from "../util/unescape.ts";
 import { joinLines } from "./content.ts";
 import type { BlockParser } from "./parser.ts";
@@ -76,7 +77,11 @@ function htmlNode(p: BlockParser, b: BlockState): Block {
 }
 
 /** Inline content of a paragraph or heading, after any definitions. */
-function inlineContent(p: BlockParser, b: BlockState): { start: number; children: Inline[] } {
+function inlineContent(
+  p: BlockParser,
+  inline: InlineParser,
+  b: BlockState,
+): { start: number; children: Inline[] } {
   const children: Inline[] = [];
   if (b.lines === null) return { start: b.start, children };
   const leaf = joinLines(p.s, b.lines);
@@ -87,13 +92,19 @@ function inlineContent(p: BlockParser, b: BlockState): { start: number; children
     if (c !== 32 && c !== 9 && c !== 10) break;
     from++;
   }
-  parseInlines(leaf, from, children);
+  inline.parse(leaf, from, children);
   return { start: b.contentFrom > 0 ? leaf.toSource(from) : b.start, children };
 }
 
-export function buildTree(p: BlockParser): Root {
+export function buildTree(p: BlockParser, options: ResolvedOptions): Root {
   const tree = root(p.s, []);
   tree.definitions = p.definitions;
+  const inline = new InlineParser({
+    source: p.s,
+    definitions: p.definitions,
+    strikethrough: options.strikethrough,
+    footnotes: options.footnotes,
+  });
 
   // Explicit stack of (state, next child index, output array).
   const states: BlockState[] = [p.root];
@@ -120,15 +131,15 @@ export function buildTree(p: BlockParser): Root {
     switch (c.kind) {
       case K_PARAGRAPH: {
         if (c.definitions !== null) for (const d of c.definitions) out.push(d);
-        const { start, children } = inlineContent(p, c);
+        const { start, children } = inlineContent(p, inline, c);
         out.push(paragraph(start, c.end, children));
         break;
       }
       case K_HEADING: {
         if (c.definitions !== null) for (const d of c.definitions) out.push(d);
-        const { children } = inlineContent(p, c);
-        const start = c.setext && c.contentFrom > 0 ? inlineContent(p, c).start : c.start;
-        out.push(heading(start, c.end, c.level, children));
+        const content = inlineContent(p, inline, c);
+        const start = c.setext && c.contentFrom > 0 ? content.start : c.start;
+        out.push(heading(start, c.end, c.level, content.children));
         break;
       }
       case K_CODE:

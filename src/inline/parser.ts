@@ -1,30 +1,936 @@
-// Inline parsing. Phase 2 placeholder: plain text lines joined by soft breaks, with leading
-// and trailing line whitespace stripped. Replaced by the full inline parser in phase 3.
-import { lineBreak, text, type Inline } from "../ast.ts";
+// The inline pass, run once per leaf block (paragraph, heading, table cell). A port of
+// cmark-gfm's inlines.c over a reused struct-of-arrays token list:
+//
+// - The hot loop scans the leaf text with a Uint8Array(128) trigger table; plain text only
+//   grows a pending range and allocates nothing.
+// - Tokens ("items") form a doubly linked list. Emphasis and links wrap a run of items into
+//   a container item by relinking (O(1)); nothing is spliced or copied.
+// - Emphasis uses cmark's process_emphasis with openers_bottom (linear); brackets use the
+//   spec's active flags; code spans and raw HTML memoize failed scans.
+// - Nodes are built iteratively at the end, merging adjacent text.
+//
+// Handlers return the position after the construct they consumed (>= 0, pending text was
+// flushed and items added), or `~p` (< 0) to keep everything up to `p` as literal text.
+import {
+  del,
+  emphasis,
+  htmlInline,
+  image,
+  inlineCode,
+  lineBreak,
+  link,
+  strong,
+  text,
+  type Definition,
+  type Inline,
+} from "../ast.ts";
 import type { LeafText } from "../block/content.ts";
-import { replaceNul } from "../util/unescape.ts";
+import {
+  codePointAt,
+  codePointBefore,
+  isAsciiPunct,
+  isPunctuation,
+  isUnicodeWhitespace,
+} from "../util/chars.ts";
+import { entityValue, scanEntity } from "../util/entities.ts";
+import { scanClosingTag, scanOpenTag } from "../util/html-scan.ts";
+import { normalizeLabel } from "../util/normalize.ts";
+import { replaceNul, unescapeString } from "../util/unescape.ts";
+import { scanAutolinkEmail, scanAutolinkUri } from "./autolink-scan.ts";
+import {
+  destEnd,
+  destStart,
+  scanLinkDestination,
+  scanLinkLabel,
+  scanLinkTitle,
+} from "./link-scan.ts";
 
-function isWs(c: number): boolean {
-  return c === 32 || c === 9;
+// Trigger ids, stored in the trigger table by char code.
+const T_NEWLINE = 1;
+const T_BACKTICK = 2;
+const T_BACKSLASH = 3;
+const T_AMP = 4;
+const T_LT = 5;
+const T_DELIM = 6;
+const T_OPEN_BRACKET = 7;
+const T_CLOSE_BRACKET = 8;
+const T_BANG = 9;
+
+// Item kinds.
+const I_TEXT = 0; // raw text t[s, e)
+const I_LIT = 1; // literal string in `val` (escape, entity), spanning t[s, e)
+const I_NODE = 2; // finished leaf node in `val`
+const I_DELIM = 3; // emphasis delimiter run; remaining text is t[s, e)
+const I_BRACKET = 4; // `[` or `![`; text is t[s, e)
+const I_WRAP = 5; // container node in `val`; children are items fc..lc
+
+/** openers_bottom column of a delimiter char: `*` 0, `_` 1, `~` 2. */
+function delimSlot(c: number): number {
+  return c === 42 ? 0 : c === 95 ? 1 : 2;
 }
 
-/** Parses inline content of `leaf.text[from, end)` into `out`. */
-export function parseInlines(leaf: LeafText, from: number, out: Inline[]): void {
-  const t = leaf.text;
-  const end = t.length;
-  let pos = from;
-  while (pos < end) {
-    let lineEnd = t.indexOf("\n", pos);
-    if (lineEnd < 0) lineEnd = end;
-    let a = pos;
-    let b = lineEnd;
-    while (a < b && isWs(t.charCodeAt(a))) a++;
-    while (b > a && isWs(t.charCodeAt(b - 1))) b--;
-    if (b > a) out.push(text(leaf.toSource(a), leaf.toSource(b), replaceNul(t.slice(a, b))));
-    if (lineEnd < end) {
-      const at = leaf.toSource(lineEnd);
-      out.push(lineBreak(at, at, false));
-    }
-    pos = lineEnd + 1;
+export interface InlineConfig {
+  /** The whole document (for line-ending lengths at break positions). */
+  source: string;
+  definitions: Map<string, Definition>;
+  strikethrough: boolean;
+  footnotes: boolean;
+}
+
+export class InlineParser {
+  private readonly source: string;
+  private readonly definitions: Map<string, Definition>;
+  private readonly footnotes: boolean;
+  private readonly trig = new Uint8Array(128);
+
+  // Current leaf.
+  private t = "";
+  private end = 0;
+  private leaf: LeafText | null = null;
+
+  // Items (struct of arrays); `n` in use; head/tail of the top-level list.
+  private kind: number[] = [];
+  private is: number[] = [];
+  private ie: number[] = [];
+  private nx: number[] = [];
+  private pv: number[] = [];
+  private fc: number[] = [];
+  private lc: number[] = [];
+  private val: unknown[] = [];
+  private n = 0;
+  private head = -1;
+  private tail = -1;
+
+  // Delimiter stack (linked).
+  private dItem: number[] = [];
+  private dChar: number[] = [];
+  private dLen: number[] = [];
+  private dOpen: boolean[] = [];
+  private dClose: boolean[] = [];
+  private dPos: number[] = [];
+  private dPrev: number[] = [];
+  private dNext: number[] = [];
+  private nd = 0;
+  private lastDelim = -1;
+
+  // Bracket stack.
+  private bItem: number[] = [];
+  private bPos: number[] = [];
+  private bImage: boolean[] = [];
+  private bActive: boolean[] = [];
+  private bAfter: boolean[] = [];
+  private bPrev: number[] = [];
+  private nb = 0;
+  private lastBracket = -1;
+
+  // Anti-quadratic memos, reset per leaf.
+  private backticks: number[] = [];
+  private scannedBackticks = false;
+  private skipComment = false;
+  private skipPI = false;
+  private skipDecl = false;
+  private skipCdata = false;
+
+  constructor(config: InlineConfig) {
+    this.source = config.source;
+    this.definitions = config.definitions;
+    this.footnotes = config.footnotes;
+    const trig = this.trig;
+    trig[10] = T_NEWLINE;
+    trig[96] = T_BACKTICK;
+    trig[92] = T_BACKSLASH;
+    trig[38] = T_AMP;
+    trig[60] = T_LT;
+    trig[42] = T_DELIM;
+    trig[95] = T_DELIM;
+    if (config.strikethrough) trig[126] = T_DELIM;
+    trig[91] = T_OPEN_BRACKET;
+    trig[93] = T_CLOSE_BRACKET;
+    trig[33] = T_BANG;
   }
+
+  /** Parses `leaf.text[from, …)` (right-trimmed) and appends the nodes to `out`. */
+  parse(leaf: LeafText, from: number, out: Inline[]): void {
+    const t = leaf.text;
+    let end = t.length;
+    while (end > from && isSpaceChar(t.charCodeAt(end - 1))) end--;
+    if (end <= from) return;
+    this.t = t;
+    this.end = end;
+    this.leaf = leaf;
+    this.n = 0;
+    this.head = this.tail = -1;
+    this.nd = 0;
+    this.lastDelim = -1;
+    this.nb = 0;
+    this.lastBracket = -1;
+    this.scannedBackticks = false;
+    this.backticks.length = 0;
+    this.skipComment = this.skipPI = this.skipDecl = this.skipCdata = false;
+
+    const trig = this.trig;
+    let pos = from;
+    let textStart = from;
+    while (pos < end) {
+      const c = t.charCodeAt(pos);
+      if (c >= 128 || trig[c] === 0) {
+        pos++;
+        continue;
+      }
+      let r: number;
+      switch (trig[c]) {
+        case T_NEWLINE:
+          r = this.handleNewline(textStart, pos);
+          break;
+        case T_BACKTICK:
+          r = this.handleBackticks(textStart, pos);
+          break;
+        case T_BACKSLASH:
+          r = this.handleBackslash(textStart, pos);
+          break;
+        case T_AMP:
+          r = this.handleEntity(textStart, pos);
+          break;
+        case T_LT:
+          r = this.handlePointyBrace(textStart, pos);
+          break;
+        case T_DELIM:
+          r = this.handleDelim(textStart, pos, c);
+          break;
+        case T_OPEN_BRACKET:
+          this.flushText(textStart, pos);
+          this.pushBracket(this.addItem(I_BRACKET, pos, pos + 1, null), pos + 1, false);
+          r = pos + 1;
+          break;
+        case T_CLOSE_BRACKET:
+          r = this.handleCloseBracket(textStart, pos);
+          break;
+        case T_BANG:
+          r = this.handleBang(textStart, pos);
+          break;
+        default:
+          r = ~(pos + 1);
+      }
+      if (r >= 0) {
+        pos = r;
+        textStart = r;
+      } else {
+        pos = ~r;
+      }
+    }
+    this.flushText(textStart, end);
+    this.processEmphasis(-1);
+    this.build(out);
+    this.leaf = null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Items
+
+  private addItem(kind: number, s: number, e: number, val: unknown): number {
+    const i = this.n++;
+    this.kind[i] = kind;
+    this.is[i] = s;
+    this.ie[i] = e;
+    this.val[i] = val;
+    this.fc[i] = -1;
+    this.lc[i] = -1;
+    this.nx[i] = -1;
+    this.pv[i] = this.tail;
+    if (this.tail >= 0) this.nx[this.tail] = i;
+    else this.head = i;
+    this.tail = i;
+    return i;
+  }
+
+  private flushText(start: number, end: number): void {
+    if (end > start) this.addItem(I_TEXT, start, end, null);
+  }
+
+  private unlink(i: number): void {
+    const p = this.pv[i]!;
+    const n = this.nx[i]!;
+    if (p >= 0) this.nx[p] = n;
+    else this.head = n;
+    if (n >= 0) this.pv[n] = p;
+    else this.tail = p;
+  }
+
+  private src(offset: number): number {
+    return this.leaf!.toSource(offset);
+  }
+
+  /** Length of the line ending at source offset `at`. */
+  private eolLength(at: number): number {
+    const s = this.source;
+    const c = s.charCodeAt(at);
+    if (c === 13) return s.charCodeAt(at + 1) === 10 ? 2 : 1;
+    return c === 10 ? 1 : 0;
+  }
+
+  /** Index after the spaces/tabs that start a line at `i`. */
+  private skipLineStart(i: number): number {
+    const t = this.t;
+    while (i < this.end) {
+      const c = t.charCodeAt(i);
+      if (c !== 32 && c !== 9) break;
+      i++;
+    }
+    return i;
+  }
+
+  // -------------------------------------------------------------------------
+  // Handlers
+
+  private handleNewline(textStart: number, pos: number): number {
+    const t = this.t;
+    // Trailing spaces/tabs before a line ending are dropped; 2+ spaces make a hard break.
+    let trimmed = pos;
+    while (trimmed > textStart) {
+      const c = t.charCodeAt(trimmed - 1);
+      if (c !== 32 && c !== 9) break;
+      trimmed--;
+    }
+    this.flushText(textStart, trimmed);
+    const hard = pos >= 2 && t.charCodeAt(pos - 1) === 32 && t.charCodeAt(pos - 2) === 32;
+    let start = pos;
+    if (hard) while (start > 0 && t.charCodeAt(start - 1) === 32) start--;
+    const at = this.src(pos);
+    this.addItem(I_NODE, pos, pos + 1, lineBreak(this.src(start), at + this.eolLength(at), hard));
+    return this.skipLineStart(pos + 1);
+  }
+
+  private handleBackticks(textStart: number, pos: number): number {
+    const t = this.t;
+    const end = this.end;
+    let p = pos;
+    while (p < end && t.charCodeAt(p) === 96) p++;
+    const open = p - pos;
+    const close = this.scanClosingBackticks(p, open);
+    if (close < 0) return ~p; // no closer: the opening run is literal
+    this.flushText(textStart, pos);
+    // Line endings become spaces; one space is stripped from each side unless all spaces.
+    let content = t.slice(p, close - open);
+    if (content.indexOf("\n") >= 0) content = content.replaceAll("\n", " ");
+    const n = content.length;
+    if (
+      n >= 2 &&
+      content.charCodeAt(0) === 32 &&
+      content.charCodeAt(n - 1) === 32 &&
+      !allSpaces(content)
+    ) {
+      content = content.slice(1, -1);
+    }
+    this.addItem(
+      I_NODE,
+      pos,
+      close,
+      inlineCode(this.src(pos), this.src(close), replaceNul(content)),
+    );
+    return close;
+  }
+
+  /**
+   * cmark's scan_to_closing_backticks. `backticks[len]` remembers the last run of each
+   * length seen; once the whole leaf has been scanned, openers without a later closer of
+   * their length fail in O(1). Unlike cmark there is no cap on run length.
+   */
+  private scanClosingBackticks(from: number, open: number): number {
+    const bt = this.backticks;
+    if (this.scannedBackticks && !((bt[open] ?? -1) >= from)) return -1;
+    const t = this.t;
+    const end = this.end;
+    let p = from;
+    while (p < end) {
+      if (t.charCodeAt(p) !== 96) {
+        p++;
+        continue;
+      }
+      const runStart = p;
+      while (p < end && t.charCodeAt(p) === 96) p++;
+      const len = p - runStart;
+      bt[len] = runStart;
+      if (len === open) return p;
+    }
+    this.scannedBackticks = true;
+    return -1;
+  }
+
+  private handleBackslash(textStart: number, pos: number): number {
+    const t = this.t;
+    if (pos + 1 >= this.end) return ~(pos + 1);
+    const c = t.charCodeAt(pos + 1);
+    if (isAsciiPunct(c)) {
+      this.flushText(textStart, pos);
+      this.addItem(I_LIT, pos, pos + 2, t[pos + 1]);
+      return pos + 2;
+    }
+    if (c === 10) {
+      this.flushText(textStart, pos);
+      const at = this.src(pos + 1);
+      this.addItem(I_NODE, pos, pos + 2, lineBreak(this.src(pos), at + this.eolLength(at), true));
+      return this.skipLineStart(pos + 2);
+    }
+    return ~(pos + 1);
+  }
+
+  private handleEntity(textStart: number, pos: number): number {
+    const e = scanEntity(this.t, pos, this.end);
+    if (e < 0) return ~(pos + 1);
+    this.flushText(textStart, pos);
+    this.addItem(I_LIT, pos, e, entityValue);
+    return e;
+  }
+
+  private handlePointyBrace(textStart: number, pos: number): number {
+    const t = this.t;
+    const end = this.end;
+    let e = scanAutolinkUri(t, pos + 1, end);
+    let email = false;
+    if (e < 0) {
+      e = scanAutolinkEmail(t, pos + 1, end);
+      email = e >= 0;
+    }
+    if (e >= 0) {
+      this.flushText(textStart, pos);
+      const raw = replaceNul(unescapeEntities(t.slice(pos + 1, e - 1)));
+      const node = link(
+        this.src(pos),
+        this.src(e),
+        "autolink",
+        email ? `mailto:${raw}` : raw,
+        "",
+        null,
+        [text(this.src(pos + 1), this.src(e - 1), raw)],
+      );
+      this.addItem(I_NODE, pos, e, node);
+      return e;
+    }
+    e = this.scanRawHtml(pos);
+    if (e < 0) return ~(pos + 1);
+    this.flushText(textStart, pos);
+    this.addItem(
+      I_NODE,
+      pos,
+      e,
+      htmlInline(this.src(pos), this.src(e), replaceNul(t.slice(pos, e))),
+    );
+    return e;
+  }
+
+  /** Raw inline HTML at `pos` (`<`): open/closing tag, comment, PI, declaration, CDATA. */
+  private scanRawHtml(pos: number): number {
+    const t = this.t;
+    const end = this.end;
+    if (pos + 1 >= end) return -1;
+    const c = t.charCodeAt(pos + 1);
+    if (c === 33) {
+      if (t.startsWith("--", pos + 2)) {
+        if (t.charCodeAt(pos + 4) === 62 && pos + 5 <= end) return pos + 5; // <!-->
+        if (t.startsWith("->", pos + 4) && pos + 6 <= end) return pos + 6; // <!--->
+        if (this.skipComment) return -1;
+        const close = t.indexOf("-->", pos + 4);
+        if (close < 0 || close + 3 > end) {
+          this.skipComment = true;
+          return -1;
+        }
+        return close + 3;
+      }
+      if (t.startsWith("[CDATA[", pos + 2)) {
+        if (this.skipCdata) return -1;
+        const close = t.indexOf("]]>", pos + 9);
+        if (close < 0 || close + 3 > end) {
+          this.skipCdata = true;
+          return -1;
+        }
+        return close + 3;
+      }
+      // Declaration: `<!` uppercase letters, whitespace, anything but `>`, `>`.
+      let p = pos + 2;
+      while (p < end) {
+        const d = t.charCodeAt(p);
+        if (d < 65 || d > 90) break;
+        p++;
+      }
+      if (p === pos + 2 || p >= end || !isSpaceChar(t.charCodeAt(p))) return -1;
+      if (this.skipDecl) return -1;
+      const close = t.indexOf(">", p);
+      if (close < 0 || close >= end) {
+        this.skipDecl = true;
+        return -1;
+      }
+      return close + 1;
+    }
+    if (c === 63) {
+      if (this.skipPI) return -1;
+      const close = t.indexOf("?>", pos + 2);
+      if (close < 0 || close + 2 > end) {
+        this.skipPI = true;
+        return -1;
+      }
+      return close + 2;
+    }
+    if (c === 47) return scanClosingTag(t, pos, end);
+    return scanOpenTag(t, pos, end);
+  }
+
+  private handleDelim(textStart: number, pos: number, c: number): number {
+    const t = this.t;
+    const end = this.end;
+    let p = pos;
+    while (p < end && t.charCodeAt(p) === c) p++;
+    const count = p - pos;
+    const before = pos === 0 ? 10 : codePointBefore(t, pos);
+    const after = p >= end ? 10 : codePointAt(t, p);
+    const beforeWs = isUnicodeWhitespace(before);
+    const afterWs = isUnicodeWhitespace(after);
+    const beforePunct = isPunctuation(before);
+    const afterPunct = isPunctuation(after);
+    const left = !afterWs && (!afterPunct || beforeWs || beforePunct);
+    const right = !beforeWs && (!beforePunct || afterWs || afterPunct);
+    let canOpen = left;
+    let canClose = right;
+    if (c === 95) {
+      canOpen = left && (!right || beforePunct);
+      canClose = right && (!left || afterPunct);
+    } else if (c === 126 && count > 2) {
+      // GFM: only `~` and `~~` delimit strikethrough.
+      canOpen = canClose = false;
+    }
+    if (!canOpen && !canClose) return ~p;
+    this.flushText(textStart, pos);
+    this.pushDelimiter(this.addItem(I_DELIM, pos, p, null), c, count, canOpen, canClose, p);
+    return p;
+  }
+
+  private handleBang(textStart: number, pos: number): number {
+    const t = this.t;
+    if (pos + 1 >= this.end || t.charCodeAt(pos + 1) !== 91) return ~(pos + 1);
+    // `![^` starts a footnote reference, not an image, when footnotes are enabled.
+    if (this.footnotes && t.charCodeAt(pos + 2) === 94) return ~(pos + 1);
+    this.flushText(textStart, pos);
+    this.pushBracket(this.addItem(I_BRACKET, pos, pos + 2, null), pos + 2, true);
+    return pos + 2;
+  }
+
+  // -------------------------------------------------------------------------
+  // Delimiter and bracket stacks
+
+  private pushDelimiter(
+    item: number,
+    c: number,
+    len: number,
+    canOpen: boolean,
+    canClose: boolean,
+    pos: number,
+  ): void {
+    const d = this.nd++;
+    this.dItem[d] = item;
+    this.dChar[d] = c;
+    this.dLen[d] = len;
+    this.dOpen[d] = canOpen;
+    this.dClose[d] = canClose;
+    this.dPos[d] = pos;
+    this.dPrev[d] = this.lastDelim;
+    this.dNext[d] = -1;
+    if (this.lastDelim >= 0) this.dNext[this.lastDelim] = d;
+    this.lastDelim = d;
+  }
+
+  private removeDelimiter(d: number): void {
+    const prev = this.dPrev[d]!;
+    const next = this.dNext[d]!;
+    if (next < 0) this.lastDelim = prev;
+    else this.dPrev[next] = prev;
+    if (prev >= 0) this.dNext[prev] = next;
+  }
+
+  private pushBracket(item: number, pos: number, image: boolean): void {
+    const b = this.nb++;
+    if (this.lastBracket >= 0) this.bAfter[this.lastBracket] = true;
+    this.bItem[b] = item;
+    this.bPos[b] = pos;
+    this.bImage[b] = image;
+    this.bActive[b] = true;
+    this.bAfter[b] = false;
+    this.bPrev[b] = this.lastBracket;
+    this.lastBracket = b;
+  }
+
+  private popBracket(): void {
+    if (this.lastBracket >= 0) this.lastBracket = this.bPrev[this.lastBracket]!;
+  }
+
+  /** cmark's process_emphasis over the delimiters with position > `stackBottom`. */
+  private processEmphasis(stackBottom: number): void {
+    // openers_bottom[len % 3][char]: openers at or below these positions can't match.
+    const bottom = this.openersBottom;
+    bottom.fill(stackBottom);
+    let closer = -1;
+    let cand = this.lastDelim;
+    while (cand >= 0 && this.dPos[cand]! > stackBottom) {
+      closer = cand;
+      cand = this.dPrev[cand]!;
+    }
+    while (closer >= 0) {
+      if (!this.dClose[closer]) {
+        closer = this.dNext[closer]!;
+        continue;
+      }
+      const ch = this.dChar[closer]!;
+      const clen = this.dLen[closer]!;
+      const slot = (clen % 3) * 3 + delimSlot(ch);
+      const floor = bottom[slot]!;
+      let opener = this.dPrev[closer]!;
+      let found = false;
+      while (opener >= 0 && this.dPos[opener]! > floor) {
+        if (this.dOpen[opener] && this.dChar[opener] === ch) {
+          // Rule 9/10: if either can both open and close, the run lengths must not sum
+          // to a multiple of 3 unless both are multiples of 3.
+          if (
+            !(this.dOpen[closer] || this.dClose[opener]) ||
+            clen % 3 === 0 ||
+            (this.dLen[opener]! + clen) % 3 !== 0
+          ) {
+            found = true;
+            break;
+          }
+        }
+        opener = this.dPrev[opener]!;
+      }
+      if (found) {
+        closer =
+          ch === 126 ? this.insertStrikethrough(opener, closer) : this.insertEmph(opener, closer);
+      } else {
+        const old = closer;
+        closer = this.dNext[closer]!;
+        bottom[slot] = this.dPos[old]! - 1;
+        if (!this.dOpen[old]) this.removeDelimiter(old);
+      }
+    }
+    while (this.lastDelim >= 0 && this.dPos[this.lastDelim]! > stackBottom) {
+      this.removeDelimiter(this.lastDelim);
+    }
+  }
+  private readonly openersBottom = new Float64Array(9);
+
+  /** Moves the items strictly between `oi` and `ci` into a new container item between them. */
+  private wrapBetween(oi: number, ci: number, node: unknown): void {
+    const first = this.nx[oi]!;
+    const last = this.pv[ci]!;
+    const w = this.n++;
+    this.kind[w] = I_WRAP;
+    this.val[w] = node;
+    this.is[w] = 0;
+    this.ie[w] = 0;
+    if (first === ci) {
+      this.fc[w] = -1;
+      this.lc[w] = -1;
+    } else {
+      this.fc[w] = first;
+      this.lc[w] = last;
+      this.pv[first] = -1;
+      this.nx[last] = -1;
+    }
+    this.nx[oi] = w;
+    this.pv[w] = oi;
+    this.nx[w] = ci;
+    this.pv[ci] = w;
+  }
+
+  private insertEmph(opener: number, closer: number): number {
+    const oi = this.dItem[opener]!;
+    const ci = this.dItem[closer]!;
+    const oChars = this.ie[oi]! - this.is[oi]!;
+    const cChars = this.ie[ci]! - this.is[ci]!;
+    const use = oChars >= 2 && cChars >= 2 ? 2 : 1;
+    // Delimiters between the two can no longer match anything.
+    let d = this.dPrev[closer]!;
+    while (d >= 0 && d !== opener) {
+      const prev = this.dPrev[d]!;
+      this.removeDelimiter(d);
+      d = prev;
+    }
+    // The opener gives up its last `use` chars, the closer its first.
+    this.ie[oi] = this.ie[oi]! - use;
+    this.is[ci] = this.is[ci]! + use;
+    const start = this.src(this.ie[oi]!);
+    const end = this.src(this.is[ci]!);
+    this.wrapBetween(oi, ci, use === 1 ? emphasis(start, end, []) : strong(start, end, []));
+    if (oChars === use) {
+      this.unlink(oi);
+      this.removeDelimiter(opener);
+    }
+    if (cChars === use) {
+      this.unlink(ci);
+      const next = this.dNext[closer]!;
+      this.removeDelimiter(closer);
+      return next;
+    }
+    return closer;
+  }
+
+  /** cmark-gfm's strikethrough `insert`: runs of equal length wrap, others stay text. */
+  private insertStrikethrough(opener: number, closer: number): number {
+    const oi = this.dItem[opener]!;
+    const ci = this.dItem[closer]!;
+    const next = this.dNext[closer]!;
+    if (this.ie[oi]! - this.is[oi]! === this.ie[ci]! - this.is[ci]!) {
+      this.wrapBetween(oi, ci, del(this.src(this.is[oi]!), this.src(this.ie[ci]!), []));
+      this.unlink(oi);
+      this.unlink(ci);
+    }
+    let d = closer;
+    while (d >= 0 && d !== opener) {
+      const prev = this.dPrev[d]!;
+      this.removeDelimiter(d);
+      d = prev;
+    }
+    this.removeDelimiter(opener);
+    return next;
+  }
+
+  // -------------------------------------------------------------------------
+  // Links and images
+
+  private handleCloseBracket(textStart: number, pos: number): number {
+    const b = this.lastBracket;
+    if (b < 0) return ~(pos + 1);
+    if (!this.bActive[b]) {
+      this.popBracket();
+      return ~(pos + 1);
+    }
+    const t = this.t;
+    const end = this.end;
+    const after = pos + 1;
+    let url = "";
+    let title = "";
+    let kind: "inline" | "full" | "collapsed" | "shortcut" = "inline";
+    let label: string | null = null;
+    let matchEnd = -1;
+
+    // Inline link: `(` dest? title? `)`.
+    if (after < end && t.charCodeAt(after) === 40) {
+      const q = skipSpaceChars(t, after + 1, end);
+      const dEnd = scanLinkDestination(t, q, end);
+      if (dEnd >= 0) {
+        const ds = destStart;
+        const de = destEnd;
+        const titleStart = skipSpaceChars(t, dEnd, end);
+        let titleEnd = titleStart;
+        if (titleStart !== dEnd) {
+          const te = scanLinkTitle(t, titleStart, end);
+          if (te >= 0) titleEnd = te;
+        }
+        const close = skipSpaceChars(t, titleEnd, end);
+        if (close < end && t.charCodeAt(close) === 41) {
+          url = trimSpaceChars(unescapeString(t, ds, de));
+          title = titleEnd > titleStart ? unescapeString(t, titleStart + 1, titleEnd - 1) : "";
+          matchEnd = close + 1;
+        }
+      }
+    }
+
+    if (matchEnd < 0) {
+      // Reference: `[text][label]`, `[text][]` or `[text]`.
+      let rawStart = -1;
+      let rawEnd = -1;
+      let refEnd = after;
+      let foundLabel = false;
+      if (after < end && t.charCodeAt(after) === 91) {
+        const le = scanLinkLabel(t, after, end);
+        if (le >= 0) {
+          foundLabel = true;
+          let ls = after + 1;
+          let lend = le - 1;
+          while (ls < lend && isSpaceChar(t.charCodeAt(ls))) ls++;
+          while (lend > ls && isSpaceChar(t.charCodeAt(lend - 1))) lend--;
+          refEnd = le;
+          if (lend > ls) {
+            rawStart = ls;
+            rawEnd = lend;
+            kind = "full";
+          } else {
+            kind = "collapsed";
+          }
+        }
+      }
+      if (rawStart < 0 && !this.bAfter[b]) {
+        // Collapsed or shortcut: the link text is the label.
+        if (!foundLabel) {
+          kind = "shortcut";
+          refEnd = after;
+        }
+        rawStart = this.bPos[b]!;
+        rawEnd = pos;
+      }
+      if (rawStart >= 0 && rawEnd - rawStart <= 1000) {
+        const key = normalizeLabel(t.slice(rawStart, rawEnd));
+        const def = key === "" ? undefined : this.definitions.get(key);
+        if (def !== undefined) {
+          url = def.url;
+          title = def.title;
+          label = key;
+          matchEnd = refEnd;
+        }
+      }
+    }
+
+    if (matchEnd < 0) {
+      // Not a link: drop the opener; `]` is literal.
+      this.popBracket();
+      return ~(pos + 1);
+    }
+
+    this.flushText(textStart, pos);
+    const bi = this.bItem[b]!;
+    // Resolve emphasis inside the link text (its delimiters all follow the opener).
+    this.processEmphasis(this.bPos[b]! - 1);
+    const start = this.src(this.is[bi]!);
+    const stop = this.src(matchEnd);
+    const isImage = this.bImage[b]!;
+    const u = replaceNul(url);
+    const ti = replaceNul(title);
+    this.replaceWithWrap(
+      bi,
+      isImage
+        ? image(start, stop, kind, u, ti, label, [])
+        : link(start, stop, kind, u, ti, label, []),
+    );
+    this.popBracket();
+    if (!isImage) {
+      // Links can't contain links: deactivate earlier link openers (stopping at one that is
+      // already inactive keeps this linear overall).
+      let o = this.lastBracket;
+      while (o >= 0) {
+        if (!this.bImage[o]) {
+          if (!this.bActive[o]) break;
+          this.bActive[o] = false;
+        }
+        o = this.bPrev[o]!;
+      }
+    }
+    return matchEnd;
+  }
+
+  /** Turns bracket item `bi` into a container holding every item after it. */
+  private replaceWithWrap(bi: number, node: unknown): void {
+    const first = this.nx[bi]!;
+    this.kind[bi] = I_WRAP;
+    this.val[bi] = node;
+    if (first >= 0) {
+      this.fc[bi] = first;
+      this.lc[bi] = this.tail;
+      this.pv[first] = -1;
+    } else {
+      this.fc[bi] = -1;
+      this.lc[bi] = -1;
+    }
+    this.nx[bi] = -1;
+    this.tail = bi;
+  }
+
+  // -------------------------------------------------------------------------
+  // Building nodes
+
+  // Pending merged text while building.
+  private pendStart = -1;
+  private pendEnd = -1;
+  private pendVal = "";
+  private pendOut: Inline[] | null = null;
+
+  private flushPending(): void {
+    if (this.pendStart >= 0) {
+      this.pendOut!.push(
+        text(this.src(this.pendStart), this.src(this.pendEnd), replaceNul(this.pendVal)),
+      );
+      this.pendStart = -1;
+      this.pendVal = "";
+      this.pendOut = null;
+    }
+  }
+
+  private build(out: Inline[]): void {
+    const t = this.t;
+    const cursors: number[] = [this.head];
+    const outs: Inline[][] = [out];
+    while (cursors.length > 0) {
+      const top = cursors.length - 1;
+      const i = cursors[top]!;
+      if (i < 0) {
+        this.flushPending();
+        cursors.pop();
+        outs.pop();
+        continue;
+      }
+      cursors[top] = this.nx[i]!;
+      const o = outs[top]!;
+      const k = this.kind[i]!;
+      if (k === I_NODE || k === I_WRAP) {
+        this.flushPending();
+        const node = this.val[i] as Inline;
+        o.push(node);
+        if (k === I_WRAP && this.fc[i]! >= 0) {
+          cursors.push(this.fc[i]!);
+          outs.push((node as { children: Inline[] }).children);
+        }
+        continue;
+      }
+      const s = this.is[i]!;
+      const e = this.ie[i]!;
+      if (e <= s) continue;
+      const v = k === I_LIT ? (this.val[i] as string) : t.slice(s, e);
+      if (this.pendStart < 0) {
+        this.pendStart = s;
+        this.pendOut = o;
+        this.pendVal = v;
+      } else {
+        this.pendVal += v;
+      }
+      this.pendEnd = e;
+    }
+    this.flushPending();
+  }
+}
+
+/** cmark_isspace: space, tab, LF, VT, FF, CR. */
+function isSpaceChar(c: number): boolean {
+  return c === 32 || (c >= 9 && c <= 13);
+}
+
+function skipSpaceChars(t: string, i: number, end: number): number {
+  while (i < end && isSpaceChar(t.charCodeAt(i))) i++;
+  return i;
+}
+
+function trimSpaceChars(s: string): string {
+  let a = 0;
+  let b = s.length;
+  while (a < b && isSpaceChar(s.charCodeAt(a))) a++;
+  while (b > a && isSpaceChar(s.charCodeAt(b - 1))) b--;
+  return a === 0 && b === s.length ? s : s.slice(a, b);
+}
+
+function allSpaces(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) !== 32) return false;
+  return true;
+}
+
+/** Character references only: autolink destinations don't process backslash escapes. */
+function unescapeEntities(s: string): string {
+  let i = s.indexOf("&");
+  if (i < 0) return s;
+  let out = "";
+  let last = 0;
+  while (i >= 0) {
+    const e = scanEntity(s, i, s.length);
+    if (e >= 0) {
+      out += s.slice(last, i) + entityValue;
+      last = e;
+      i = s.indexOf("&", e);
+    } else {
+      i = s.indexOf("&", i + 1);
+    }
+  }
+  return out + s.slice(last);
 }
