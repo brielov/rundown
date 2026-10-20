@@ -114,6 +114,29 @@ We mirror the limits of the spec's reference implementation. None of them change
 - list items: at most 100 container starts on one line (`MAX_LIST_DEPTH`);
 - ordered list numbers: at most 9 digits. This one comes from the spec itself.
 
+### P3. Code spans have no backtick-run limit (level 2)
+- cmark-gfm never forms a code span from a run longer than 80 backticks (`MAXBACKTICKS`); the spec has no such limit.
+- We keep cmark's "last run of each length" memo in an unbounded array instead, so code spans of any length work and the scan stays linear.
+
+### P4. Links can't contain links: spec rule, not cmark-gfm's shortcut (level 2)
+- cmark-gfm replaced the spec's "deactivate earlier link openers" step with a single `no_link_openers` flag. Any later `[` clears that flag, so `[a [b](c) [d] ](e)` gives a link inside a link.
+- We use the spec algorithm instead: matching a link deactivates every earlier link opener on the bracket stack, and a later `]` that meets an inactive opener is literal.
+- It stays linear because deactivation stops at the first opener that is already inactive. That's commonmark.js's approach.
+
+### P5. `![^` is not an image opener when footnotes are on (level 3)
+- cmark-gfm never treats `![^` as an image opener, so `![^1]` becomes `!` followed by a footnote reference.
+- We do the same, but only when footnotes are enabled; with footnotes off (plain CommonMark), `![^a](b)` is an image.
+
+### P6. Break nodes cover their source (level 6)
+- A hard break covers its trailing spaces or backslash through the line ending (`"  \n"`, `"\\\n"`, or `"\r\n"` in CRLF sources).
+- A soft break covers just the line ending.
+- Container prefixes such as `> ` on the next line are not part of the break; the next node starts after them.
+
+### P7. Flanking uses the spec's character classes (level 2)
+- **Unicode whitespace** means Zs plus tab, LF, FF and CR. cmark-gfm also counts U+2028 and U+2029.
+- **Unicode punctuation** means ASCII punctuation plus the P* categories, frozen by `scripts/gen-unicode.ts`.
+- NUL behaves like U+FFFD, which is neither.
+
 ## Tooling
 
 ### T1. HTML normalization is a port of cmark's `normalize.py` (level 2 tooling)
