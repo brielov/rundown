@@ -23,7 +23,8 @@ export interface ExampleOptions {
  *   cmark-gfm skips; we run them with task lists enabled.
  * - extensions.txt: every GFM extension is enabled.
  * - our spec files (spec/*.md): library defaults, plus fence words for our own options:
- *   `emoji` (gemoji table), `icons` (alert icons), `reference` (micromark directive starts).
+ *   `emoji` (gemoji table), `icons` (alert icons), `reference` (micromark directive starts),
+ *   `micromark` (ported reference fixtures: reference starts, no GFM, no alerts).
  */
 export function optionsFor(e: Example): ExampleOptions {
   const ext = e.extensions;
@@ -46,6 +47,12 @@ export function optionsFor(e: Example): ExampleOptions {
   const parse: ParseOptions = {};
   const html: HtmlOptions = {};
   if (ext.includes("reference")) parse.textDirectives = "reference";
+  if (ext.includes("micromark")) {
+    // Ported reference fixtures: exact micromark behavior over plain CommonMark.
+    parse.textDirectives = "reference";
+    parse.gfm = false;
+    parse.alerts = false;
+  }
   if (ext.includes("emoji")) parse.emoji = gemoji;
   if (ext.includes("icons")) html.alertIcons = true;
   return { parse, html };
