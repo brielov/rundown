@@ -51,6 +51,8 @@ const HREF_SAFE = /* @__PURE__ */ (() => {
   return t;
 })();
 
+const HREF_UNSAFE = /[^-_.+!*(),%#@?=;:/$~0-9A-Za-z]/;
+
 const HEX = "0123456789ABCDEF";
 
 function pct(b: number): string {
@@ -60,12 +62,9 @@ function pct(b: number): string {
 /** Escapes a URL for an `href`/`src` attribute, like cmark-gfm's houdini_escape_href. */
 export function escapeHref(s: string): string {
   const len = s.length;
-  let i = 0;
-  for (; i < len; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 128 || HREF_SAFE[c] === 0) break;
-  }
-  if (i === len) return s;
+  // Native search for the first unsafe char, for the same reason as `firstSpecial`.
+  let i = s.search(HREF_UNSAFE);
+  if (i < 0) return s;
   let out = s.slice(0, i);
   for (; i < len; i++) {
     let c = s.charCodeAt(i);
