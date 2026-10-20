@@ -25,7 +25,7 @@
     "scoreboard": "bun scripts/scoreboard.ts",
     "bench": "bun bench/bench.ts",
     "bench:node": "bun build bench/bench.ts --target=node --outfile=bench/.bench.node.mjs && node bench/.bench.node.mjs",
-    "build": "bun build src/index.ts --outdir=dist --target=browser --format=esm --root=src && tsc -p tsconfig.src.json --noEmit false --emitDeclarationOnly --declaration --rootDir src --outDir dist",
+    "build": "bun build src/index.ts src/emoji/index.ts --outdir=dist --target=browser --format=esm --root=src && tsc -p tsconfig.src.json --noEmit false --emitDeclarationOnly --declaration --rootDir src --outDir dist",
     "smoke:node": "bun build scripts/node-smoke.ts --target=node --outfile=bench/.node-smoke.mjs && node bench/.node-smoke.mjs ."
   },
   "devDependencies": {
