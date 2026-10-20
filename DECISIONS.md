@@ -137,6 +137,46 @@ We mirror the limits of the spec's reference implementation. None of them change
 - **Unicode punctuation** means ASCII punctuation plus the P* categories, frozen by `scripts/gen-unicode.ts`.
 - NUL behaves like U+FFFD, which is neither.
 
+## GFM
+
+### G1. Table header splitting (level 3, with one level-6 deviation)
+- A table starts when a delimiter row follows a paragraph whose last line has the same number of cells, as in cmark-gfm. Earlier lines of that paragraph stay a separate paragraph before the table.
+- **Deviation:** cmark-gfm inserts that paragraph without finalizing it, so link reference definitions in it are never resolved. We finalize it normally, so they are resolved.
+- **Same as cmark-gfm:** a failed header check is never retried for that paragraph (cmark-gfm's `TABLE_VISITED`), and cmark-gfm's cap on padding cells added to short rows applies (`MAX_AUTOCOMPLETED_CELLS`).
+- `\|` loses its backslash before inline parsing, so it works inside code spans in cells. Cell offsets map around each removed backslash.
+
+### G2. Tables never set "last line blank" (level 6)
+- In cmark-gfm a table's header line leaves the table flagged as ending in a blank line, because after the header the rest of the line is empty. That makes a list holding a header-only table loose.
+- We exclude tables, like headings and thematic breaks, so such lists stay tight.
+
+### G3. Task list items follow spec.txt's definition (level 2 over 3)
+- **Spec rule:** an item is a task when its first block is a paragraph that starts with `[ ]`, `[x]` or `[X]` (a tab also works inside the brackets), followed by whitespace, a line ending included.
+- **Where cmark-gfm differs:**
+  - it matches a regex from the *start of the physical line*, so tasks inside block quotes (`> - [x] a`) are never recognized;
+  - it rejects `[X]`;
+  - it then decides `checked` by searching the whole line for `[x]`.
+- A marker followed by nothing (`- [ ] `) gives a task item with no paragraph, as in cmark-gfm.
+
+### G4. Extended autolinks (level 3)
+- These are ports of cmark-gfm's `check_domain`, `autolink_delim`, `www_match`, `url_match` and the email post-pass, including:
+  - the underscore rule;
+  - balanced-parenthesis trimming;
+  - trailing `&entity;` trimming;
+  - `mailto:`/`xmpp:` prefixes.
+- Like cmark-gfm, literals are not recognized while any `[` is open, nor inside link text.
+- **Implementation detail (special case):**
+  - `www.` is detected at its `.` and `scheme://` at its `:`, rather than at `w`/`h` as cmark-gfm does, so ordinary letters never leave the inline hot loop.
+  - Emails are found when text nodes are emitted.
+
+### G5. Footnotes (level 3)
+- **Definitions:**
+  - `[^label]:` opens a container block. It continues on lines with 4+ columns of indent or on completely empty lines, which is cmark-gfm's rule.
+  - Definitions stay in the tree where they were written. Unreferenced and duplicate definitions keep `index: 0`, and `toHtml` doesn't render them.
+- **References:**
+  - They are numbered by first reference in document order.
+  - Each one records its `occurrence`, which drives cmark-gfm's `fnref-x-2` ids and backrefs.
+  - A reference without a definition becomes its literal source text `[^label]`. As in cmark-gfm, its content is not parsed for emphasis.
+
 ## Tooling
 
 ### T1. HTML normalization is a port of cmark's `normalize.py` (level 2 tooling)
@@ -160,3 +200,10 @@ The harness (`test/harness/run.ts`) does the same:
 - **Our spec files:** library defaults.
 
 Library defaults stay "all GFM on". Directives stay enabled in every run; D1 keeps them from conflicting with spec.txt.
+
+### T4. `<IGNORE>` examples (level 3 tooling)
+An expected output of `<IGNORE>` only asserts that parsing doesn't fail, as in cmark-gfm's `spec_tests.py`. extensions.txt uses it for a crash-regression input.
+
+### T5. GFM is special-cased in the core for now
+- Tables, footnotes, task lists, strikethrough and autolinks are wired directly into the block and inline parsers, at the positions cmark-gfm uses: extension block starts are tried last, the footnote opener comes before list items, and `~` uses the emphasis delimiter stack.
+- Phase 7 adds the public block and inline extension interfaces. Each GFM feature will be moved onto them where that costs no measurable speed; any feature that stays special-cased will be noted here.
