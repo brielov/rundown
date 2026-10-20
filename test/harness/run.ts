@@ -52,6 +52,8 @@ export function runExample(e: Example): Outcome {
     const o = optionsFor(e);
     const { tree } = parse(e.markdown, o.parse);
     const actual = normalizeHtml(toHtml(tree, o.html));
+    // Like spec_tests.py: `<IGNORE>` examples only check that parsing doesn't fail.
+    if (e.html.trim() === "<IGNORE>") return { pass: true, expected, actual, error: null };
     return { pass: actual === expected, expected, actual, error: null };
   } catch (err) {
     const msg = err instanceof Error ? `${err.message}\n${err.stack ?? ""}` : String(err);
