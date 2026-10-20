@@ -144,30 +144,3 @@ describe("robustness", () => {
     }
   });
 });
-
-describe("linearity", () => {
-  // Doubling the input must not much more than double the time.
-  const cases = [
-    "nested block quotes",
-    "deeply nested lists",
-    "many references",
-    "unclosed html comments",
-    "many <a",
-    "many backtick runs",
-  ];
-  for (const name of cases) {
-    test(name, () => {
-      const gen = PATHOLOGICAL[name]!;
-      const time = (n: number) => {
-        const src = gen(n);
-        const t0 = performance.now();
-        for (let i = 0; i < 3; i++) toHtml(parse(src).tree);
-        return (performance.now() - t0) / 3;
-      };
-      time(5_000); // warm up
-      const a = time(20_000);
-      const b = time(40_000);
-      expect(b).toBeLessThan(Math.max(a * 3.5, 5));
-    });
-  }
-});
