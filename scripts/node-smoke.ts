@@ -12,5 +12,8 @@ for (const f of specFiles(root)) {
     if (runExample(e).pass) pass++;
   }
 }
-const runtime = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined" ? "bun" : `node ${process.versions.node}`;
+const runtime =
+  typeof (globalThis as { Bun?: unknown }).Bun !== "undefined"
+    ? "bun"
+    : `node ${process.versions.node}`;
 console.log(`${runtime}: ${pass}/${total} spec examples pass`);
