@@ -47,6 +47,16 @@ export const PATHOLOGICAL: Record<string, (n: number) => string> = {
     for (let i = depth + 3; i >= 3; i--) s += `${":".repeat(i)}d\n`;
     return s;
   },
+  // Equal fences: each opener nests inside the previous one (an opener with a name never
+  // closes), so depth grows with every line.
+  "nested container directives (equal fences)": (n) => ":::d\n".repeat(n),
+  "www autolink candidates": (n) => "www.x_".repeat(n),
+  "url autolink candidates": (n) => "http://x_".repeat(n),
+  "email candidates": (n) => "a@".repeat(n),
+  "long unclosed directive labels": (n) => `${" :a[".repeat(Math.ceil(n / 100))}${"x".repeat(n)}`,
+  "unclosed quoted attributes": (n) => ` :a{b="${"x".repeat(n)}`.repeat(4),
+  "reference link label scans": (n) => "a][b".repeat(n),
+  "blank lines after a deep list": (n) => `${"- ".repeat(99)}a\n${"\n".repeat(n)}`,
   "table with many columns": (n) => `${"|a".repeat(n)}|\n${"|-".repeat(n)}|\n${"|b".repeat(n)}|\n`,
   "NUL characters": (n) => "a\u0000".repeat(n),
 };

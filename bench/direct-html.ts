@@ -19,6 +19,8 @@ function plain(nodes: readonly Node[]): string {
     ) {
       s += escapeHtml(n.value);
     } else if (n.type === "break") s += " ";
+    else if (n.type === "textDirective")
+      for (let i = n.label.length - 1; i >= 0; i--) stack.push(n.label[i]!);
     else if ("children" in n)
       for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i] as Node);
   }
