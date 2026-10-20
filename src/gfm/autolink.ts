@@ -47,8 +47,9 @@ function checkDomain(t: string, start: number, end: number, allowShort: boolean)
       us1 = us2;
       us2 = 0;
       np++;
-    } else if (c >= 128) {
-      // cmark checks UTF-8 bytes: a valid non-ASCII char ends the scan right after it.
+    } else if (c >= 128 || c === 0) {
+      // cmark checks UTF-8 bytes: a valid non-ASCII char ends the scan right after it
+      // (NUL counts as U+FFFD).
       if (isValidHostChar(codePointAt(t, start + i))) i++;
       break;
     } else if (c !== 45 && !isValidHostChar(c)) break;

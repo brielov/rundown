@@ -80,6 +80,8 @@ export class BlockState {
   // Extension blocks.
   ext: BlockExtension | null = null;
   extState: unknown = null;
+  /** Number of extension containers among this block and its ancestors. */
+  extDepth = 0;
 
   constructor(kind: number, parent: BlockState | null, start: number, startLine: number) {
     this.kind = kind;

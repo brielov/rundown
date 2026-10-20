@@ -21,7 +21,7 @@ export type ElementOutput = ElementChild | ElementChild[];
 function flatten(children: ElementOutput[]): ElementChild[] {
   const out: ElementChild[] = [];
   for (const c of children) {
-    if (Array.isArray(c)) out.push(...c);
+    if (Array.isArray(c)) for (const x of c) out.push(x); // no spread: may be huge
     else out.push(c);
   }
   return out;

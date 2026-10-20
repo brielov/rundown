@@ -4,6 +4,7 @@
 import { codePointAt, isPunctuationOrSymbol, isUnicodeWhitespace } from "../util/chars.ts";
 import { decodeCodePoint, decodeNamedEntity } from "../util/entities.ts";
 import { ENTITY_LEGACY } from "../util/entity-table.ts";
+import { replaceNul } from "../util/unescape.ts";
 
 /** micromark's unicodePunctuation (P* or S*); NUL counts as U+FFFD (a symbol). */
 function isPunct(cp: number): boolean {
@@ -272,7 +273,9 @@ function isAlnum(c: number): boolean {
   return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 }
 
-export function decodeAttribute(s: string): string {
+/** Decodes an attribute value (references; NUL becomes U+FFFD like everywhere else). */
+export function decodeAttribute(raw: string): string {
+  const s = replaceNul(raw);
   let amp = s.indexOf("&");
   if (amp < 0) return s;
   let out = "";

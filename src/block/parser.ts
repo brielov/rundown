@@ -46,6 +46,12 @@ const TAB_STOP = 4;
 const CODE_INDENT = 4;
 /** cmark's MAX_LIST_DEPTH: container starts opened on a single line. */
 const MAX_LIST_DEPTH = 100;
+/**
+ * Max nesting of extension containers (e.g. `:::` directives). Unlike block quotes or lists,
+ * each level costs no characters on later lines, so unbounded nesting would make every line
+ * walk an unbounded chain (quadratic). Openers beyond this stay text.
+ */
+const MAX_EXTENSION_NESTING = 100;
 /** cmark-gfm's MAX_AUTOCOMPLETED_CELLS: cap on padding cells added to short table rows. */
 const MAX_AUTOCOMPLETED_CELLS = 0x80000;
 
@@ -225,6 +231,7 @@ export class BlockParser {
   private addChild(parent: BlockState, kind: number, start: number): BlockState {
     while (!canContain(parent.kind, kind)) parent = this.finalize(parent);
     const child = new BlockState(kind, parent, start, this.lineNumber);
+    child.extDepth = parent.extDepth + (kind === K_EXT_CONTAINER ? 1 : 0);
     parent.children.push(child);
     return child;
   }
@@ -670,6 +677,7 @@ export class BlockParser {
     const partial = this.partiallyConsumedTab;
     for (const ext of list) {
       if (contKind === K_PARAGRAPH && ext.interruptsParagraph !== true) continue;
+      if (ext.kind === "container" && container.extDepth >= MAX_EXTENSION_NESTING) continue;
       let state: unknown;
       try {
         state = ext.open(this.line);

@@ -241,10 +241,17 @@ export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> 
       }
       const parent = ctx.parent;
       const tight = parent !== null && parent.type === "list" && parent.tight;
-      const aligned = children.length === node.children.length;
+      // Rendered children omit nodes that render as nothing (definitions, footnote
+      // definitions in place); line them up with the nodes that do render.
+      const kids = node.children;
+      let rendered = kids;
+      if (children.length !== kids.length) {
+        rendered = kids.filter((k) => k.type !== "definition" && k.type !== "footnoteDefinition");
+      }
+      const aligned = children.length === rendered.length;
       for (let i = 0; i < children.length; i++) {
         // cmark's cr(): blocks start on a new line; tight paragraphs are inline content.
-        const inlineContent = aligned && tight && node.children[i]!.type === "paragraph";
+        const inlineContent = aligned && tight && rendered[i]!.type === "paragraph";
         if (!inlineContent && !s.endsWith("\n")) s += "\n";
         s += children[i]!;
       }

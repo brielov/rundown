@@ -135,9 +135,24 @@ function literal(node: DirectiveNode, source: string): Node[] {
   let closeStart = node.end;
   while (closeStart > contentEnd && source.charCodeAt(closeStart - 1) === 58) closeStart--;
   const closed = node.end - closeStart >= 3 && closeStart > openEnd;
-  out.push(...(node.children as Block[]));
+  for (const child of node.children as Block[]) out.push(child); // no spread: may be huge
   if (closed) out.push(paragraph(closeStart, node.end, [raw(closeStart, node.end)]));
   return out;
+}
+
+/** `array.splice(index, 1, ...items)` without spreading (items may be huge). */
+function replaceAt(array: unknown[], index: number, items: readonly unknown[]): void {
+  const n = items.length;
+  if (n === 1) {
+    array[index] = items[0];
+    return;
+  }
+  const tail = array.length - index - 1;
+  const oldLength = array.length;
+  array.length = oldLength + n - 1;
+  if (n > 1) for (let i = tail - 1; i >= 0; i--) array[index + n + i] = array[index + 1 + i];
+  else for (let i = 0; i < tail; i++) array[index + i] = array[index + 1 + i];
+  for (let i = 0; i < n; i++) array[index + i] = items[i];
 }
 
 /** Applies registered specs and the unknown-directive policy, in reverse document order. */
@@ -167,7 +182,7 @@ export function applyRegistry(
           end: node.end,
         });
       } else if (unknown === "text") {
-        array.splice(index, 1, ...literal(node, source));
+        replaceAt(array, index, literal(node, source));
       }
       continue;
     }
