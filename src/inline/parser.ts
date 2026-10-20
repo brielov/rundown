@@ -13,6 +13,7 @@
 // flushed and items added), or `~p` (< 0) to keep everything up to `p` as literal text.
 import {
   del,
+  emoji,
   emphasis,
   footnoteReference,
   htmlInline,
@@ -28,6 +29,7 @@ import {
 } from "../ast.ts";
 import type { LeafText } from "../block/content.ts";
 import { findEmails, isSpaceChar as isCmarkSpace, matchUrl, matchWww } from "../gfm/autolink.ts";
+import type { EmojiTable } from "../options.ts";
 import {
   codePointAt,
   codePointBefore,
@@ -82,6 +84,8 @@ export interface InlineConfig {
   footnotes: Map<string, FootnoteDefinition> | null;
   strikethrough: boolean;
   autolinks: boolean;
+  /** Emoji shortcode table, or null when emoji are disabled. */
+  emoji: EmojiTable | null;
 }
 
 export class InlineParser {
@@ -89,6 +93,7 @@ export class InlineParser {
   private readonly definitions: Map<string, Definition>;
   private readonly footnotes: Map<string, FootnoteDefinition> | null;
   private readonly autolinks: boolean;
+  private readonly emoji: EmojiTable | null;
   private readonly trig = new Uint8Array(128);
   /** Next footnote number (footnotes are numbered by first reference). */
   private footnoteCount = 0;
@@ -147,6 +152,7 @@ export class InlineParser {
     this.definitions = config.definitions;
     this.footnotes = config.footnotes;
     this.autolinks = config.autolinks;
+    this.emoji = config.emoji;
     const trig = this.trig;
     trig[10] = T_NEWLINE;
     trig[96] = T_BACKTICK;
@@ -164,6 +170,7 @@ export class InlineParser {
       trig[46] = T_DOT;
       trig[58] = T_COLON;
     }
+    if (config.emoji !== null) trig[58] = T_COLON;
   }
 
   /** Parses `leaf.text[from, …)` (right-trimmed) and appends the nodes to `out`. */
@@ -230,7 +237,7 @@ export class InlineParser {
           r = this.handleWww(textStart, pos);
           break;
         case T_COLON:
-          r = this.handleUrl(textStart, pos);
+          r = this.handleColon(textStart, pos);
           break;
         default:
           r = ~(pos + 1);
@@ -567,6 +574,48 @@ export class InlineParser {
       link(a, b, "literal", `http://${raw}`, "", null, [text(a, b, raw)]),
     );
     return start + len;
+  }
+
+  /** `:` starts a GFM URL literal (`http://…`) or an emoji shortcode, in that order. */
+  private handleColon(textStart: number, pos: number): number {
+    if (this.autolinks) {
+      const r = this.handleUrl(textStart, pos);
+      if (r >= 0) return r;
+    }
+    if (this.emoji !== null) {
+      const r = this.handleEmoji(textStart, pos);
+      if (r >= 0) return r;
+    }
+    return ~(pos + 1);
+  }
+
+  /** `:name:` with a name in the emoji table (names: ASCII letters, digits, `_`, `+`, `-`). */
+  private handleEmoji(textStart: number, pos: number): number {
+    const t = this.t;
+    const end = this.end;
+    let p = pos + 1;
+    while (p < end && p - pos <= 64) {
+      const c = t.charCodeAt(p);
+      if (
+        (c >= 97 && c <= 122) ||
+        (c >= 65 && c <= 90) ||
+        (c >= 48 && c <= 57) ||
+        c === 95 ||
+        c === 43 ||
+        c === 45
+      )
+        p++;
+      else break;
+    }
+    if (p === pos + 1 || p >= end || t.charCodeAt(p) !== 58) return ~(pos + 1);
+    const name = t.slice(pos + 1, p);
+    const table = this.emoji!;
+    if (!Object.hasOwn(table, name)) return ~(pos + 1);
+    const value = table[name];
+    if (typeof value !== "string") return ~(pos + 1);
+    this.flushText(textStart, pos);
+    this.addItem(I_NODE, pos, p + 1, emoji(this.src(pos), this.src(p + 1), name, value));
+    return p + 1;
   }
 
   /** GFM `http://`, `https://` and `ftp://` literals, detected at the `:`. */

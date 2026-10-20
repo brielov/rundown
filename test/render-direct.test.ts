@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { directHtml } from "../bench/direct-html.ts";
 import { parse, toHtml } from "../src/index.ts";
-import { readExamples } from "./harness/examples.ts";
+import { readExamples, specFiles } from "./harness/examples.ts";
 import { optionsFor } from "./harness/run.ts";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -19,10 +19,12 @@ test("corpus", () => {
   }
 });
 
-test("spec.txt and extensions.txt examples", () => {
-  for (const file of ["spec.txt", "extensions.txt"]) {
-    for (const e of readExamples(`${root}test/vendor/${file}`, file)) {
-      const { tree } = parse(e.markdown, optionsFor(e).parse);
+test("every spec example", () => {
+  for (const file of specFiles(root.replace(/\/$/, ""))) {
+    for (const e of readExamples(file.path, file.name)) {
+      const o = optionsFor(e);
+      const { tree } = parse(e.markdown, o.parse);
+      // The direct walker has no options; compare against default toHtml output.
       expect(directHtml(tree)).toBe(toHtml(tree));
     }
   }

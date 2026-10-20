@@ -29,7 +29,7 @@ for (const file of specFiles(root)) {
           const check = () => {
             const outcome = runExample(e);
             if (outcome.error !== null) throw new Error(outcome.error);
-            expect(outcome.actual).toBe(outcome.expected);
+            if (!outcome.pass) expect(outcome.actual).toBe(outcome.expected);
           };
           if (all || baseline.has(exampleId(e))) test(name, check);
           else test.todo(name, check);

@@ -7,6 +7,7 @@ import type {
   Node,
   Root,
 } from "../ast.ts";
+import { ALERT_ICONS } from "./alert-icons.ts";
 import { escapeHref, escapeHtml } from "./escape.ts";
 import {
   render,
@@ -19,6 +20,8 @@ import {
 export interface HtmlOptions {
   /** GFM's disallowed raw HTML filter (`<script>` → `&lt;script>` etc.). Default `true`. */
   tagfilter?: boolean;
+  /** Add GitHub's Octicon to alert titles. Default `false`. */
+  alertIcons?: boolean;
   /** Per-node-type overrides. */
   nodes?: NodeCallbacks<string>;
   /** Per-directive-name overrides (also applies to alerts, e.g. `note`). */
@@ -144,6 +147,26 @@ const ALERT_TITLES: Record<string, string> = {
   caution: "Caution",
 };
 
+const ALERT_OPEN = new Map<string, string>();
+
+/** Opening markup of an alert; precomputed for the five GitHub types. */
+function alertOpen(name: string, icons: boolean): string {
+  const key = icons ? `${name}\u0001` : name;
+  let open = ALERT_OPEN.get(key);
+  if (open === undefined) {
+    const known = Object.hasOwn(ALERT_TITLES, name);
+    // Known names and titles are plain ASCII words: no escaping.
+    const safeName = known ? name : escapeHtml(name);
+    const title = known ? ALERT_TITLES[name]! : escapeHtml(name);
+    const icon = icons ? (ALERT_ICONS[name] ?? "") : "";
+    open =
+      `<div class="markdown-alert markdown-alert-${safeName}">\n` +
+      `<p class="markdown-alert-title">${icon}${title}</p>\n`;
+    if (known) ALERT_OPEN.set(key, open);
+  }
+  return open;
+}
+
 function footnoteBackrefs(def: FootnoteDefinition): string {
   const label = escapeHref(def.label);
   const ix = def.index;
@@ -165,6 +188,7 @@ function footnoteBackrefs(def: FootnoteDefinition): string {
 /** Builds an HTML renderer. Reuse the result across calls to `render` for best speed. */
 export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> {
   const tagfilter = options.tagfilter !== false;
+  const alertIcons = options.alertIcons === true;
   // Footnote definitions render in place as nothing, and inside the footnotes section
   // (rendered from the root callback) as list items.
   let inFootnoteSection = 0;
@@ -283,11 +307,9 @@ export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> 
     },
     containerDirective(node: ContainerDirective, children) {
       if (node.source === "alert") {
-        const title = ALERT_TITLES[node.name] ?? node.name;
-        return (
-          `<div class="markdown-alert markdown-alert-${escapeHtml(node.name)}">\n` +
-          `<p class="markdown-alert-title">${escapeHtml(title)}</p>\n${join(children)}</div>\n`
-        );
+        // Known types use constant markup: no escaping needed (see alertOpen).
+        const open = alertOpen(node.name, alertIcons);
+        return `${open}${join(children)}</div>\n`;
       }
       return `<div${directiveAttributes(node)}>\n${join(children)}</div>\n`;
     },

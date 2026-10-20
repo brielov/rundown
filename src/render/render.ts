@@ -101,12 +101,19 @@ function compile<T>(renderer: Renderer<T>): Compiled<T> {
       if (typeof fn === "function") directives.set(key, fn as AnyCallback<T>);
     }
   }
-  c = {
-    renderer,
-    nodes,
-    directives,
-    unknownDirective: renderer.unknownDirective as AnyCallback<T> | undefined,
-  };
+  const unknownDirective = renderer.unknownDirective as AnyCallback<T> | undefined;
+  // Directive dispatch (by name, then unknownDirective, then the type callback) is folded
+  // into the type table here, so the per-node `call` stays a plain table lookup.
+  if (directives.size > 0 || unknownDirective !== undefined) {
+    for (const type of ["textDirective", "leafDirective", "containerDirective"]) {
+      const base = nodes[type];
+      nodes[type] = (node, children, ctx) => {
+        const fn = directives.get((node as DirectiveNode).name) ?? unknownDirective ?? base;
+        return fn === undefined ? renderer.fragment(children) : fn(node, children, ctx);
+      };
+    }
+  }
+  c = { renderer, nodes, directives, unknownDirective };
   compiledCache.set(renderer, c as Compiled<unknown>);
   return c;
 }
@@ -181,12 +188,7 @@ class Walker<T> implements RenderContext<T> {
     this.current = node;
     const type = node.type;
     if (type === "text") return c.renderer.text(node.value, node);
-    let fn: AnyCallback<T> | undefined;
-    if (type === "textDirective" || type === "leafDirective" || type === "containerDirective") {
-      fn = c.directives.get(node.name) ?? c.unknownDirective ?? c.nodes[type];
-    } else {
-      fn = c.nodes[type];
-    }
+    const fn = c.nodes[type];
     return fn === undefined ? c.renderer.fragment(children) : fn(node, children, this);
   }
 

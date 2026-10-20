@@ -3,6 +3,7 @@
 import {
   blockquote,
   code,
+  containerDirective,
   footnoteDefinition,
   heading,
   htmlBlock,
@@ -43,6 +44,8 @@ import {
   K_TABLE,
   K_THEMATIC,
 } from "./state.ts";
+
+const ALERT_TYPES = new Set(["note", "tip", "important", "warning", "caution"]);
 
 function isBlankLine(s: string, start: number, end: number): boolean {
   for (let i = start; i < end; i++) {
@@ -125,19 +128,46 @@ class TreeBuilder {
       footnotes: options.footnotes ? tree.footnotes : null,
       strikethrough: options.strikethrough,
       autolinks: options.autolinks,
+      emoji: options.emoji,
     });
   }
 
-  private paragraphNode(c: BlockState, out: Block[], taskFrom: number): void {
-    if (c.definitions !== null) for (const d of c.definitions) out.push(d);
-    const leaf = joinLines(this.s, c.lines!);
-    const from = skipLeadingSpace(leaf.text, taskFrom >= 0 ? taskFrom : c.contentFrom);
-    const start = from > 0 ? leaf.toSource(from) : c.start;
+  /** A paragraph from its line `fromLine` (alerts drop the marker line). */
+  private paragraphNode(c: BlockState, out: Block[], taskFrom: number, fromLine = 0): void {
+    if (fromLine === 0 && c.definitions !== null) for (const d of c.definitions) out.push(d);
+    const leaf = joinLines(this.s, c.lines!, fromLine);
+    const base = fromLine > 0 ? 0 : taskFrom >= 0 ? taskFrom : c.contentFrom;
+    const from = skipLeadingSpace(leaf.text, base);
+    const start = from > 0 || fromLine > 0 ? leaf.toSource(from) : c.start;
     const children: Inline[] = [];
     this.inline.parse(leaf, from, children);
     // A task marker followed by nothing leaves no paragraph (like cmark-gfm).
     if (taskFrom >= 0 && children.length === 0) return;
     out.push(paragraph(start, c.end, children));
+  }
+
+  /**
+   * GitHub alert type of a top-level block quote: its first block is a paragraph whose first
+   * line is exactly `[!TYPE]` (trailing spaces allowed, type case-insensitive). Else null.
+   */
+  private alertType(bq: BlockState): string | null {
+    const first = bq.children[0];
+    if (first === undefined || first.kind !== K_PARAGRAPH || first.lines === null) return null;
+    const groups = this.p.definitionGroups.get(bq);
+    if (groups !== undefined && groups.some((g) => g.index === 0)) return null;
+    const s = this.s;
+    const a = first.lines[0]!;
+    let e = first.lines[1]!;
+    while (e > a && (s.charCodeAt(e - 1) === 32 || s.charCodeAt(e - 1) === 9)) e--;
+    if (
+      e - a < 4 ||
+      s.charCodeAt(a) !== 91 ||
+      s.charCodeAt(a + 1) !== 33 ||
+      s.charCodeAt(e - 1) !== 93
+    )
+      return null;
+    const type = s.slice(a + 2, e - 1).toLowerCase();
+    return ALERT_TYPES.has(type) ? type : null;
   }
 
   private headingNode(c: BlockState, out: Block[]): void {
@@ -224,6 +254,18 @@ class TreeBuilder {
           out.push(this.tableNode(c));
           break;
         case K_BLOCKQUOTE: {
+          const type = b === p.root && this.options.alerts ? this.alertType(c) : null;
+          if (type !== null) {
+            // GitHub alert: the same concept as a `:::type` container directive.
+            const node = containerDirective(c.start, c.end, "alert", type, {}, [], []);
+            out.push(node);
+            const first = c.children[0]!;
+            if (first.lines!.length > 3) this.paragraphNode(first, node.children, -1, 1);
+            states.push(c);
+            indices.push(1);
+            outs.push(node.children);
+            break;
+          }
           const node = blockquote(c.start, c.end, []);
           out.push(node);
           states.push(c);

@@ -1,8 +1,8 @@
 // A hand-written HTML renderer that walks the tree directly (cmark's enter/exit style with a
 // single string accumulator and `cr()`), used to measure the overhead of `toHtml`, which is
 // built on the generic `render`. Must produce byte-identical output (checked in tests).
-// Covers CommonMark + GFM nodes; directives and emoji are out of scope.
-import type { FootnoteDefinition, Node, Root } from "../src/ast.ts";
+// Covers every node type with toHtml's default markup.
+import type { DirectiveNode, FootnoteDefinition, Node, Root } from "../src/ast.ts";
 import { escapeHref, escapeHtml, filterTags } from "../src/index.ts";
 
 function plain(nodes: readonly Node[]): string {
@@ -21,6 +21,26 @@ function plain(nodes: readonly Node[]): string {
     } else if (n.type === "break") s += " ";
     else if ("children" in n)
       for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i] as Node);
+  }
+  return s;
+}
+
+const ALERT_TITLES: Record<string, string> = {
+  note: "Note",
+  tip: "Tip",
+  important: "Important",
+  warning: "Warning",
+  caution: "Caution",
+};
+
+function attrs(node: DirectiveNode): string {
+  let s = ` data-directive="${escapeHtml(node.name)}"`;
+  for (const key in node.attributes) {
+    const value = escapeHtml(node.attributes[key]!);
+    s +=
+      key === "id" || key === "class"
+        ? ` ${key}="${value}"`
+        : ` data-${escapeHtml(key)}="${value}"`;
   }
   return s;
 }
@@ -118,6 +138,13 @@ export function directHtml(tree: Root): string {
             emit("</li>\n");
             break;
           }
+          case "containerDirective":
+          case "leafDirective":
+            emit("</div>\n");
+            break;
+          case "textDirective":
+            emit("</span>");
+            break;
           case "emphasis":
             emit("</em>");
             break;
@@ -234,6 +261,25 @@ export function directHtml(tree: Root): string {
           );
           break;
         }
+        case "containerDirective":
+          cr();
+          if (n.source === "alert") {
+            emit(`<div class="markdown-alert markdown-alert-${escapeHtml(n.name)}">\n`);
+            emit(
+              `<p class="markdown-alert-title">${escapeHtml(ALERT_TITLES[n.name] ?? n.name)}</p>\n`,
+            );
+          } else emit(`<div${attrs(n)}>\n`);
+          break;
+        case "leafDirective":
+          cr();
+          emit(`<div${attrs(n)}>`);
+          break;
+        case "textDirective":
+          emit(`<span${attrs(n)}>`);
+          break;
+        case "emoji":
+          emit(escapeHtml(n.value));
+          break;
         case "text":
           emit(escapeHtml(n.value));
           break;
@@ -267,13 +313,15 @@ export function directHtml(tree: Root): string {
           emit(filterTags(n.value));
           break;
         default:
-          throw new Error(`directHtml: unsupported node ${n.type}`);
+          throw new Error(`directHtml: unsupported node ${(n as Node).type}`);
       }
       if (descend && "children" in n) {
         nodes.push(n);
         exits.push(true);
         parents.push(n);
-        const ch = n.children as Node[];
+        const ch = (
+          n.type === "textDirective" || n.type === "leafDirective" ? n.label : n.children
+        ) as Node[];
         for (let i = ch.length - 1; i >= 0; i--) {
           nodes.push(ch[i]!);
           exits.push(false);
