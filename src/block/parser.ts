@@ -2,7 +2,10 @@
 // open_new_blocks, add_text_to_container, finalize) over the original source string.
 // All parse state lives in fields; no closures, no per-line allocation beyond block states
 // and their line ranges.
-import type { Definition } from "../ast.ts";
+import type { Definition, TableAlign } from "../ast.ts";
+import { footnoteLabelEnd, scanFootnoteDefinition } from "../gfm/footnote.ts";
+import { cellAlign, parseTableRow, scanTableStart } from "../gfm/table.ts";
+import type { ResolvedOptions } from "../options.ts";
 import { joinLines } from "./content.ts";
 import { parseDefinitions } from "./linkdef.ts";
 import {
@@ -25,11 +28,14 @@ import {
   K_BLOCKQUOTE,
   K_CODE,
   K_DOCUMENT,
+  K_FOOTNOTE,
   K_HEADING,
   K_HTML,
   K_ITEM,
   K_LIST,
   K_PARAGRAPH,
+  K_TABLE,
+  K_TABLE_ROW,
   K_THEMATIC,
 } from "./state.ts";
 
@@ -37,6 +43,8 @@ const TAB_STOP = 4;
 const CODE_INDENT = 4;
 /** cmark's MAX_LIST_DEPTH: container starts opened on a single line. */
 const MAX_LIST_DEPTH = 100;
+/** cmark-gfm's MAX_AUTOCOMPLETED_CELLS: cap on padding cells added to short table rows. */
+const MAX_AUTOCOMPLETED_CELLS = 0x80000;
 
 /** A group of definitions left behind by a paragraph that contained nothing else. */
 export interface DefinitionGroup {
@@ -48,6 +56,9 @@ export interface DefinitionGroup {
 export class BlockParser {
   readonly s: string;
   readonly len: number;
+  readonly options: ResolvedOptions;
+  /** Footnote definitions in document order. */
+  readonly footnotes: BlockState[] = [];
   readonly root: BlockState;
   current: BlockState;
   /** Link reference definitions (first wins). */
@@ -68,15 +79,21 @@ export class BlockParser {
   partiallyConsumedTab = false;
   thematicBreakKillPos = 0;
   allMatched = false;
+  /** Last matched container of the current line (a table header conversion replaces it). */
+  lastMatched: BlockState | null = null;
+  /** Scratch cell ranges for table rows. */
+  private cells: number[] = [];
+  private cells2: number[] = [];
 
   // Scratch output of parseListMarker.
   private lmOrdered = false;
   private lmMarker = 0;
   private lmStart = 0;
 
-  constructor(s: string) {
+  constructor(s: string, options: ResolvedOptions) {
     this.s = s;
     this.len = s.length;
+    this.options = options;
     this.root = new BlockState(K_DOCUMENT, null, 0, 0);
     this.root.end = s.length;
     this.current = this.root;
@@ -265,8 +282,9 @@ export class BlockParser {
 
     const lastMatched = this.checkOpenBlocks();
     if (lastMatched === null) return;
+    this.lastMatched = lastMatched;
     const container = this.openNewBlocks(lastMatched, this.allMatched);
-    this.addTextToContainer(container, lastMatched);
+    this.addTextToContainer(container, this.lastMatched);
   }
 
   /** Matches continuation markers of open blocks. Returns the last matched block, or null. */
@@ -301,6 +319,15 @@ export class BlockParser {
           break;
         case K_PARAGRAPH:
           if (this.blank) return container.parent;
+          break;
+        case K_TABLE:
+          if (parseTableRow(this.s, this.firstNonspace, this.lineEnd, this.cells) === 0)
+            return container.parent;
+          break;
+        case K_FOOTNOTE:
+          // Continues with 4 columns of indent, or on a completely empty line.
+          if (this.indent >= 4) this.advanceOffset(4, true);
+          else if (this.lineStart !== this.lineEnd) return container.parent;
           break;
         default:
           break;
@@ -476,6 +503,19 @@ export class BlockParser {
         container.end = trimEnd(s, fns, end);
         this.advanceOffset(end - this.offset, false);
       } else if (
+        !indented &&
+        c === 91 &&
+        this.options.footnotes &&
+        depth < MAX_LIST_DEPTH &&
+        (n = scanFootnoteDefinition(s, fns, end)) > 0
+      ) {
+        const labelEnd = footnoteLabelEnd;
+        this.advanceOffset(fns + n - this.offset, false);
+        container = this.addChild(container, K_FOOTNOTE, fns);
+        container.label = s.slice(fns + 2, labelEnd);
+        container.end = labelEnd + 2;
+        this.footnotes.push(container);
+      } else if (
         (!indented || contKind === K_LIST) &&
         this.indent < 4 &&
         depth < MAX_LIST_DEPTH &&
@@ -488,7 +528,14 @@ export class BlockParser {
         container = this.addChild(container, K_CODE, start);
         container.fenced = false;
       } else {
-        break;
+        // Extension block starts (cmark-gfm tries these last).
+        let opened: BlockState | null = null;
+        if (!indented && this.options.tables) {
+          if (contKind === K_PARAGRAPH) opened = this.tryTableHeader(container);
+          else if (contKind === K_TABLE) opened = this.tryTableRow(container);
+        }
+        if (opened === null) break;
+        container = opened;
       }
 
       if (acceptsLines(container.kind)) break;
@@ -550,6 +597,90 @@ export class BlockParser {
     return item;
   }
 
+  /**
+   * cmark-gfm's try_opening_table_header: the current line is a delimiter row and the
+   * paragraph's last line a header row with the same number of cells. Earlier paragraph
+   * lines stay a paragraph before the table.
+   */
+  private tryTableHeader(paragraph: BlockState): BlockState | null {
+    if (paragraph.tableVisited) return null;
+    const s = this.s;
+    const fns = this.firstNonspace;
+    if (!scanTableStart(s, fns, this.lineEnd)) return null;
+    const delim = this.cells2;
+    const columns = parseTableRow(s, fns, this.lineEnd, delim);
+    if (columns === 0) return null;
+    const lines = paragraph.lines!;
+    const k = lines.length - 3;
+    const hs = lines[k]!;
+    const he = lines[k + 1]!;
+    const head = this.cells;
+    if (parseTableRow(s, hs, he, head) !== columns) {
+      paragraph.tableVisited = true;
+      return null;
+    }
+    const parent = paragraph.parent!;
+    if (k > 0) {
+      // Earlier lines remain a paragraph.
+      lines.length = k;
+      paragraph.end = trimEnd(s, lines[k - 3]!, lines[k - 2]!);
+      this.finalize(paragraph);
+    } else {
+      parent.children.pop();
+    }
+    const table = new BlockState(K_TABLE, parent, hs, this.lineNumber - 1);
+    const align: TableAlign[] = [];
+    for (let i = 0; i < columns; i++) align.push(cellAlign(s, delim[i * 2]!, delim[i * 2 + 1]!));
+    table.align = align;
+    table.columns = columns;
+    table.children.push(this.makeRow(table, hs, trimEnd(s, hs, he), head, columns, true));
+    table.end = trimEnd(s, fns, this.lineEnd);
+    parent.children.push(table);
+    this.advanceOffset(this.lineEnd - this.offset, false);
+    this.current = table;
+    this.lastMatched = table;
+    return table;
+  }
+
+  /** cmark-gfm's try_opening_table_row: a body row (extra cells dropped, missing padded). */
+  private tryTableRow(table: BlockState): BlockState | null {
+    if (this.blank) return null;
+    if (table.columns * table.rowCount - table.cellCount > MAX_AUTOCOMPLETED_CELLS) return null;
+    const s = this.s;
+    const fns = this.firstNonspace;
+    const cells = this.cells;
+    const n = parseTableRow(s, fns, this.lineEnd, cells);
+    if (n === 0) return null;
+    const end = trimEnd(s, fns, this.lineEnd);
+    table.children.push(this.makeRow(table, fns, end, cells, n, false));
+    if (end > table.end) table.end = end;
+    this.advanceOffset(this.lineEnd - this.offset, false);
+    return table;
+  }
+
+  private makeRow(
+    table: BlockState,
+    start: number,
+    end: number,
+    cells: number[],
+    n: number,
+    head: boolean,
+  ): BlockState {
+    const row = new BlockState(K_TABLE_ROW, table, start, this.lineNumber);
+    row.open = false;
+    row.head = head;
+    row.end = end;
+    const columns = table.columns;
+    const used = n < columns ? n : columns;
+    const lines: number[] = [];
+    for (let i = 0; i < used; i++) lines.push(cells[i * 2]!, cells[i * 2 + 1]!, 0);
+    for (let i = used; i < columns; i++) lines.push(end, end, 0);
+    row.lines = lines;
+    table.rowCount++;
+    table.cellCount += used;
+    return row;
+  }
+
   private addTextToContainer(container: BlockState, lastMatched: BlockState): void {
     this.findFirstNonspace();
     const blank = this.blank;
@@ -561,6 +692,7 @@ export class BlockParser {
       k !== K_BLOCKQUOTE &&
       k !== K_HEADING &&
       k !== K_THEMATIC &&
+      k !== K_TABLE &&
       !(k === K_CODE && container.fenced) &&
       !(k === K_ITEM && container.children.length === 0 && container.startLine === this.lineNumber);
     for (let p = container.parent; p !== null; p = p.parent) p.lastLineBlank = false;

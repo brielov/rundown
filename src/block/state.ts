@@ -1,6 +1,6 @@
 // Open/closed block state during the block pass. Every block kind shares this one class so
 // all states have the same shape; kind-specific fields are simply unused elsewhere.
-import type { Definition } from "../ast.ts";
+import type { Definition, TableAlign } from "../ast.ts";
 
 export const K_DOCUMENT = 0;
 export const K_BLOCKQUOTE = 1;
@@ -11,6 +11,9 @@ export const K_HTML = 5;
 export const K_PARAGRAPH = 6;
 export const K_HEADING = 7;
 export const K_THEMATIC = 8;
+export const K_TABLE = 9;
+export const K_TABLE_ROW = 10;
+export const K_FOOTNOTE = 11;
 
 export class BlockState {
   kind: number;
@@ -54,6 +57,20 @@ export class BlockState {
   contentFrom = 0;
   /** Paragraph content was entirely definitions (the node is dropped). */
   empty = false;
+  /** Paragraph: a failed table header check (cmark-gfm's TABLE_VISITED); don't retry. */
+  tableVisited = false;
+
+  // Tables and rows. Rows keep their cells as [start, end, 0] triples in `lines`.
+  align: TableAlign[] | null = null;
+  columns = 0;
+  rowCount = 0;
+  cellCount = 0;
+  head = false;
+
+  // Footnote definitions.
+  label = "";
+  /** The AST node, created before inline parsing so references can resolve. */
+  node: unknown = null;
 
   constructor(kind: number, parent: BlockState | null, start: number, startLine: number) {
     this.kind = kind;
@@ -74,7 +91,8 @@ export function canContain(parentKind: number, childKind: number): boolean {
     case K_DOCUMENT:
     case K_BLOCKQUOTE:
     case K_ITEM:
-      return childKind !== K_ITEM;
+    case K_FOOTNOTE:
+      return childKind !== K_ITEM && childKind !== K_TABLE_ROW;
     case K_LIST:
       return childKind === K_ITEM;
     default:

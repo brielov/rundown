@@ -14,6 +14,7 @@
 import {
   del,
   emphasis,
+  footnoteReference,
   htmlInline,
   image,
   inlineCode,
@@ -22,9 +23,11 @@ import {
   strong,
   text,
   type Definition,
+  type FootnoteDefinition,
   type Inline,
 } from "../ast.ts";
 import type { LeafText } from "../block/content.ts";
+import { findEmails, isSpaceChar as isCmarkSpace, matchUrl, matchWww } from "../gfm/autolink.ts";
 import {
   codePointAt,
   codePointBefore,
@@ -55,6 +58,8 @@ const T_DELIM = 6;
 const T_OPEN_BRACKET = 7;
 const T_CLOSE_BRACKET = 8;
 const T_BANG = 9;
+const T_DOT = 10;
+const T_COLON = 11;
 
 // Item kinds.
 const I_TEXT = 0; // raw text t[s, e)
@@ -73,19 +78,25 @@ export interface InlineConfig {
   /** The whole document (for line-ending lengths at break positions). */
   source: string;
   definitions: Map<string, Definition>;
+  /** Footnote definitions by normalized label, or null when footnotes are disabled. */
+  footnotes: Map<string, FootnoteDefinition> | null;
   strikethrough: boolean;
-  footnotes: boolean;
+  autolinks: boolean;
 }
 
 export class InlineParser {
   private readonly source: string;
   private readonly definitions: Map<string, Definition>;
-  private readonly footnotes: boolean;
+  private readonly footnotes: Map<string, FootnoteDefinition> | null;
+  private readonly autolinks: boolean;
   private readonly trig = new Uint8Array(128);
+  /** Next footnote number (footnotes are numbered by first reference). */
+  private footnoteCount = 0;
 
   // Current leaf.
   private t = "";
   private end = 0;
+  private from = 0;
   private leaf: LeafText | null = null;
 
   // Items (struct of arrays); `n` in use; head/tail of the top-level list.
@@ -135,6 +146,7 @@ export class InlineParser {
     this.source = config.source;
     this.definitions = config.definitions;
     this.footnotes = config.footnotes;
+    this.autolinks = config.autolinks;
     const trig = this.trig;
     trig[10] = T_NEWLINE;
     trig[96] = T_BACKTICK;
@@ -147,6 +159,11 @@ export class InlineParser {
     trig[91] = T_OPEN_BRACKET;
     trig[93] = T_CLOSE_BRACKET;
     trig[33] = T_BANG;
+    if (config.autolinks) {
+      // `www.` is matched at its `.`, `http://` at its `:` (letters never leave the hot loop).
+      trig[46] = T_DOT;
+      trig[58] = T_COLON;
+    }
   }
 
   /** Parses `leaf.text[from, …)` (right-trimmed) and appends the nodes to `out`. */
@@ -157,6 +174,7 @@ export class InlineParser {
     if (end <= from) return;
     this.t = t;
     this.end = end;
+    this.from = from;
     this.leaf = leaf;
     this.n = 0;
     this.head = this.tail = -1;
@@ -207,6 +225,12 @@ export class InlineParser {
           break;
         case T_BANG:
           r = this.handleBang(textStart, pos);
+          break;
+        case T_DOT:
+          r = this.handleWww(textStart, pos);
+          break;
+        case T_COLON:
+          r = this.handleUrl(textStart, pos);
           break;
         default:
           r = ~(pos + 1);
@@ -507,10 +531,64 @@ export class InlineParser {
     const t = this.t;
     if (pos + 1 >= this.end || t.charCodeAt(pos + 1) !== 91) return ~(pos + 1);
     // `![^` starts a footnote reference, not an image, when footnotes are enabled.
-    if (this.footnotes && t.charCodeAt(pos + 2) === 94) return ~(pos + 1);
+    if (this.footnotes !== null && t.charCodeAt(pos + 2) === 94) return ~(pos + 1);
     this.flushText(textStart, pos);
     this.pushBracket(this.addItem(I_BRACKET, pos, pos + 2, null), pos + 2, true);
     return pos + 2;
+  }
+
+  /** GFM `www.` literal, detected at its `.` (the `www` is still pending text). */
+  private handleWww(textStart: number, pos: number): number {
+    const t = this.t;
+    const start = pos - 3;
+    if (start < textStart || this.lastBracket >= 0) return ~(pos + 1);
+    if (
+      t.charCodeAt(start) !== 119 ||
+      t.charCodeAt(start + 1) !== 119 ||
+      t.charCodeAt(start + 2) !== 119
+    ) {
+      return ~(pos + 1);
+    }
+    if (start > this.from) {
+      // Preceded by whitespace or one of `*_~(`.
+      const c = t.charCodeAt(start - 1);
+      if (!isCmarkSpace(c) && c !== 42 && c !== 95 && c !== 126 && c !== 40) return ~(pos + 1);
+    }
+    const len = matchWww(t, start, this.end);
+    if (len === 0) return ~(pos + 1);
+    this.flushText(textStart, start);
+    const raw = replaceNul(t.slice(start, start + len));
+    const a = this.src(start);
+    const b = this.src(start + len);
+    this.addItem(
+      I_NODE,
+      start,
+      start + len,
+      link(a, b, "literal", `http://${raw}`, "", null, [text(a, b, raw)]),
+    );
+    return start + len;
+  }
+
+  /** GFM `http://`, `https://` and `ftp://` literals, detected at the `:`. */
+  private handleUrl(textStart: number, pos: number): number {
+    if (this.lastBracket >= 0) return ~(pos + 1);
+    const t = this.t;
+    let start = pos;
+    while (start > textStart) {
+      const c = t.charCodeAt(start - 1);
+      if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122))) break;
+      start--;
+    }
+    if (start === pos) return ~(pos + 1);
+    const len = matchUrl(t, start, pos, this.end);
+    if (len === 0) return ~(pos + 1);
+    const stop = pos + len;
+    this.flushText(textStart, start);
+    const raw = replaceNul(t.slice(start, stop));
+    const a = this.src(start);
+    const b = this.src(stop);
+    this.addItem(I_NODE, start, stop, link(a, b, "literal", raw, "", null, [text(a, b, raw)]));
+    return stop;
   }
 
   // -------------------------------------------------------------------------
@@ -777,6 +855,11 @@ export class InlineParser {
     }
 
     if (matchEnd < 0) {
+      // GFM footnote reference: `[^label]` that isn't a link.
+      const bp = this.bPos[b]!;
+      if (this.footnotes !== null && !this.bImage[b] && t.charCodeAt(bp) === 94 && pos > bp + 1) {
+        return this.footnoteRef(b, pos);
+      }
       // Not a link: drop the opener; `]` is literal.
       this.popBracket();
       return ~(pos + 1);
@@ -813,6 +896,39 @@ export class InlineParser {
     return matchEnd;
   }
 
+  /**
+   * Replaces `[^label]` (opener `b`, `]` at `pos`) with a footnote reference, or with its
+   * literal source text when no definition matches (cmark-gfm's process_footnotes).
+   */
+  private footnoteRef(b: number, pos: number): number {
+    const t = this.t;
+    const bi = this.bItem[b]!;
+    const bp = this.bPos[b]!;
+    // Drop everything parsed inside the brackets, with its delimiters.
+    while (this.lastDelim >= 0 && this.dPos[this.lastDelim]! > bp - 1)
+      this.removeDelimiter(this.lastDelim);
+    this.tail = this.pv[bi]!;
+    if (this.tail >= 0) this.nx[this.tail] = -1;
+    else this.head = -1;
+    this.popBracket();
+    const raw = t.slice(bp + 1, pos);
+    const def = this.footnotes!.get(normalizeLabel(raw));
+    const start = this.is[bi]!;
+    if (def === undefined) {
+      this.addItem(I_LIT, start, pos + 1, replaceNul(`[^${raw}]`));
+    } else {
+      if (def.index === 0) def.index = ++this.footnoteCount;
+      const occurrence = ++def.referenceCount;
+      this.addItem(
+        I_NODE,
+        start,
+        pos + 1,
+        footnoteReference(this.src(start), this.src(pos + 1), def.label, def.index, occurrence),
+      );
+    }
+    return pos + 1;
+  }
+
   /** Turns bracket item `bi` into a container holding every item after it. */
   private replaceWithWrap(bi: number, node: unknown): void {
     const first = this.nx[bi]!;
@@ -839,21 +955,72 @@ export class InlineParser {
   private pendVal = "";
   private pendOut: Inline[] | null = null;
 
+  /** First item of the pending text, and whether it sits inside a link. */
+  private pendItem = -1;
+  private pendInLink = false;
+  private emails: number[] = [];
+
   private flushPending(): void {
-    if (this.pendStart >= 0) {
-      this.pendOut!.push(
-        text(this.src(this.pendStart), this.src(this.pendEnd), replaceNul(this.pendVal)),
-      );
-      this.pendStart = -1;
-      this.pendVal = "";
-      this.pendOut = null;
+    if (this.pendStart < 0) return;
+    const out = this.pendOut!;
+    const v = this.pendVal;
+    let split = false;
+    if (this.autolinks && !this.pendInLink && v.indexOf("@") >= 0) {
+      const found = this.emails;
+      found.length = 0;
+      findEmails(v, found);
+      if (found.length > 0) {
+        // GFM email literals split the text (cmark-gfm's autolink postprocess).
+        split = true;
+        let cursor = 0;
+        for (let k = 0; k < found.length; k += 3) {
+          const vs = found[k]!;
+          const ve = found[k + 1]!;
+          if (vs > cursor) {
+            out.push(
+              text(this.valueSrc(cursor), this.valueSrc(vs), replaceNul(v.slice(cursor, vs))),
+            );
+          }
+          const email = replaceNul(v.slice(vs, ve));
+          const a = this.valueSrc(vs);
+          const b = this.valueSrc(ve);
+          const url = found[k + 2] === 1 ? `mailto:${email}` : email;
+          out.push(link(a, b, "literal", url, "", null, [text(a, b, email)]));
+          cursor = ve;
+        }
+        if (cursor < v.length) {
+          out.push(
+            text(this.valueSrc(cursor), this.src(this.pendEnd), replaceNul(v.slice(cursor))),
+          );
+        }
+      }
     }
+    if (!split) out.push(text(this.src(this.pendStart), this.src(this.pendEnd), replaceNul(v)));
+    this.pendStart = -1;
+    this.pendVal = "";
+    this.pendOut = null;
+  }
+
+  /** Source offset of value offset `v` of the pending text (walks the items it came from). */
+  private valueSrc(v: number): number {
+    let acc = 0;
+    for (let i = this.pendItem; i >= 0; i = this.nx[i]!) {
+      const s = this.is[i]!;
+      const e = this.ie[i]!;
+      const lit = this.kind[i] === I_LIT;
+      const len = lit ? (this.val[i] as string).length : e > s ? e - s : 0;
+      if (v < acc + len) return this.src(lit ? s : s + (v - acc));
+      acc += len;
+      if (e >= this.pendEnd) break;
+    }
+    return this.src(this.pendEnd);
   }
 
   private build(out: Inline[]): void {
     const t = this.t;
     const cursors: number[] = [this.head];
     const outs: Inline[][] = [out];
+    const inLink: boolean[] = [false];
     while (cursors.length > 0) {
       const top = cursors.length - 1;
       const i = cursors[top]!;
@@ -861,6 +1028,7 @@ export class InlineParser {
         this.flushPending();
         cursors.pop();
         outs.pop();
+        inLink.pop();
         continue;
       }
       cursors[top] = this.nx[i]!;
@@ -873,6 +1041,7 @@ export class InlineParser {
         if (k === I_WRAP && this.fc[i]! >= 0) {
           cursors.push(this.fc[i]!);
           outs.push((node as { children: Inline[] }).children);
+          inLink.push(inLink[top]! || node.type === "link");
         }
         continue;
       }
@@ -884,6 +1053,8 @@ export class InlineParser {
         this.pendStart = s;
         this.pendOut = o;
         this.pendVal = v;
+        this.pendItem = i;
+        this.pendInLink = inLink[top]!;
       } else {
         this.pendVal += v;
       }

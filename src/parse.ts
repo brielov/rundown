@@ -17,7 +17,7 @@ export function createParser(options: ParseOptions = {}): Parser {
   const resolved = resolveOptions(options);
   return {
     parse(src: string): ParseResult {
-      const blocks = new BlockParser(src);
+      const blocks = new BlockParser(src, resolved);
       blocks.parse();
       return { tree: buildTree(blocks, resolved), diagnostics: [] };
     },
