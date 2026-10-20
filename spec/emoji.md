@@ -42,13 +42,21 @@ Names with underscores and hyphens:
 <p>✅ 🦖 🥇</p>
 ````````````````````````````````
 
-Unknown names, uppercase names, spaces and unclosed shortcodes stay
-literal:
+Unknown and uppercase names stay literal:
 
 ```````````````````````````````` example emoji
-:notanemoji: :SMILE: :smile face: :smile
+:notanemoji: :SMILE:
 .
-<p>:notanemoji: :SMILE: :smile face: :smile</p>
+<p>:notanemoji: :SMILE:</p>
+````````````````````````````````
+
+Without its closing colon a shortcode isn't one. `:smile` is then an
+ordinary text directive (see `directives.md`):
+
+```````````````````````````````` example emoji
+:smile face: :smile
+.
+<p><span data-directive="smile"></span> face: <span data-directive="smile"></span></p>
 ````````````````````````````````
 
 ```````````````````````````````` example emoji
