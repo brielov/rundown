@@ -13,7 +13,7 @@ test("AST invariants hold for every spec example", () => {
   const failures: string[] = [];
   for (const file of specFiles(root)) {
     for (const e of readExamples(file.path, file.name)) {
-      const { tree } = parse(e.markdown, optionsFor(e));
+      const { tree } = parse(e.markdown, optionsFor(e).parse);
       for (const v of checkInvariants(tree, shapes)) {
         failures.push(`${file.name}#${e.number} ${v.path}: ${v.message}`);
       }

@@ -1,0 +1,23 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`block AST representative document 1`] = `
+"root [0,171] "# Title #\\n\\nIntro paragraph\\ncontinued.\\n\\n> quote\\nlazy\\n\\n- [ref]: /url 'T'\\n- item two\\n\\n  second para\\n\\n3) three\\n\\n\`\`\`js\\ncode\\n\`\`\`\\n\\n    indented\\n\\n<div>\\nhtml\\n</div>\\n\\n***\\nSetext\\n==="
+  heading [0,9] "# Title #" depth=1
+  paragraph [11,37] "Intro paragraph\\ncontinued."
+  blockquote [39,51] "> quote\\nlazy"
+    paragraph [41,51] "quote\\nlazy"
+  list [53,96] "- [ref]: /url 'T'\\n- item two\\n\\n  second para" ordered=false start=null tight=false
+    listItem [53,70] "- [ref]: /url 'T'"
+      definition [55,70] "[ref]: /url 'T'" label="ref" url="/url" title="T"
+    listItem [71,96] "- item two\\n\\n  second para"
+      paragraph [73,81] "item two"
+      paragraph [85,96] "second para"
+  list [98,106] "3) three" ordered=true start=3 tight=true
+    listItem [98,106] "3) three"
+      paragraph [101,106] "three"
+  code [108,122] "\`\`\`js\\ncode\\n\`\`\`" fenced=true info="js" value="code\\n"
+  code [124,136] "    indented" fenced=false info="" value="indented\\n"
+  htmlBlock [138,155] "<div>\\nhtml\\n</div>"
+  thematicBreak [157,160] "***"
+  heading [161,171] "Setext\\n===" depth=1"
+`;

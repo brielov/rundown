@@ -153,8 +153,8 @@ function unescapeAttr(s: string): string {
     if (body[0] === "#") {
       const hex = body[1] === "x" || body[1] === "X";
       const cp = parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
-      if (!Number.isFinite(cp) || cp > 0x10ffff) return "�";
-      if (cp === 0 || (cp >= 0xd800 && cp <= 0xdfff)) return "�";
+      if (!Number.isFinite(cp) || cp > 0x10ffff) return "\uFFFD";
+      if (cp === 0 || (cp >= 0xd800 && cp <= 0xdfff)) return "\uFFFD";
       return String.fromCodePoint(cp);
     }
     return decodeNamedEntity(body.slice(0, -1)) ?? m;
