@@ -409,7 +409,8 @@ An expected output of `<IGNORE>` only asserts that parsing doesn't fail, as in c
   - Truncating the inline scratch stack with `length = from` made V8 trim and regrow the array's backing store per table cell: Node −8% on wide tables while Bun was +23%. An explicit length counter fixed it (R5).
 
 ### R3. Native scans where V8 sees mixed string representations (special case)
-- `escapeHref` finds the first unsafe character with `search(/[^…safe…]/)` instead of a `charCodeAt` loop, for the R1 reason: URLs arrive as sliced, cons and flat strings. Node `toHtml` on the corpus: about 176 → 209 MB/s. Bun is unchanged.
+- `escapeHref` finds the first unsafe character natively instead of with a `charCodeAt` loop, for the R1 reason: URLs arrive as sliced, cons and flat strings. Node `toHtml` on the corpus: about 176 → 209 MB/s. Bun is unchanged.
+- Superseded in detail by R7: both escapers now gate with `RegExp.exec`.
 
 ### R4. Parse fast paths (special cases)
 - **NUL:** `withNulMode` checks the source for NUL once per parse. When there is none, `replaceNul` returns its input without scanning. Nested parses restore the outer mode.
@@ -427,3 +428,54 @@ An expected output of `<IGNORE>` only asserts that parsing doesn't fail, as in c
 - **`BlockState`:** 38 fields → 20. The 10 booleans share a bit field and the kind-specific integers share four slots (`i0`–`i3`), both behind accessors, so call sites are unchanged. Every overlapping field is only read after its kind is known; the overlaps are listed in `state.ts`.
 - **Allocation:** 18.2× → 15.9× the input size on the corpus under V8.
 - **GC share of Node parse:** 16.9% → 14.1%.
+
+### R6. Measuring (tooling; the profiling loop after the first phase-9 pass)
+The first pass stopped too early; the second loop ran profile → change → measure until nothing measurable was left. Four lessons about measuring:
+- **Flattened output:** renderers build ropes, and whoever consumes the HTML pays to flatten them: about 30% of render time on V8, 20% on JavaScriptCore. The bench therefore also has "flattened output" groups for render and e2e, and the profile driver has `-flat` modes.
+- **In-process A/B is biased:** `bench/profile/ab.ts` runs two `src/` trees in one process. Identical code measured up to 5% apart, and the shared heap hides GC effects.
+- **Node is bimodal and path-dependent.** The same code ran at about 75 or about 90 MB/s from one run to the next, and loading the same files from another directory moved results by up to 20%. `bench/profile/abp.ts` therefore compares two snapshot directories in 8+ alternating processes using medians, and it is what decided every change below.
+- **Output must not change:** `bench/profile/diff.ts` compares the AST (positions included), `toHtml`, `toText` and `toElements` against a snapshot, over the corpus, every spec example and 30,000 fuzz inputs, in three configurations. It caught two bugs that the test suite missed, both now tests:
+  - NUL in unbracketed link destinations;
+  - email literals with GFM off.
+
+### R7. Render (special cases noted)
+- **Walker:**
+  - recursion below depth 256, with the explicit stack beyond: Node +11%;
+  - text nodes skip the child lookup and the dispatch;
+  - a node's `type` is read once, because each read is a megamorphic load: Node +8%, Bun +7%;
+  - the callback table is a `{ __proto__: null }` literal, which stays a fast-mode object on V8 (`Object.create(null)` is a hash table): Node +16%, Bun −2%.
+- **Escaping:**
+  - `RegExp.exec` gates `escapeHtml` and `escapeHref`; it has the lowest per-call cost on V8. Node +10%, Bun −1%.
+  - After a hit, `escapeHtml` scans 4 characters inline before falling back to a native search. A regex call per character had made dense text such as `<<<` 3× slower.
+- **Tag filter:** a first-letter quick reject.
+- **Rejected after measuring:**
+  - a `Map` callback table: Bun −6%;
+  - a `RegExp.test` gate: Node +21% but Bun −8%;
+  - a string builder with one `join` at the end: slower than ropes on both engines;
+  - tracking `listItem` newlines through `endsWith` on each child: −20%, because it flattens every child;
+  - a fast path for `toElements` `flatten`: no gain;
+  - per-item trimming in `toText`: no gain.
+
+### R8. Parse (special cases noted)
+- **Verbatim leaves are parsed in place on the source** (most paragraphs): a window `[lo, end)`, positions are source offsets, and backward looks clamp at `lo`.
+  - V8 scans sliced strings about 1.5× slower than flat ones. Node parse +23%.
+  - **Bounded searches:** raw-HTML closer searches are bounded by the leaf. An unbounded `indexOf` on the source would be quadratic; the pathological shape "unclosed html constructs per paragraph" guards this.
+  - **API change (level 6):** `InlineContext` gains `start`, and `text` may extend beyond the leaf.
+- **Lazy `LeafText.text`:** verbatim leaves keep only `src`/`base`/`length`. On JavaScriptCore a slice is a lazy substring, and the first character read copies it.
+  - For the same reason, code-span stripping and URL trimming are decided on the source before slicing.
+  - Bun +5% and +8%.
+- **Plain destinations:** the destination scanner records whether `unescapeString` would change the range (no `\\`, `&` or NUL), and plain ones are a single slice. Bun +7%, Node +6%.
+- **Cheap trigger rejections before dispatch:**
+  - `.` (18% of trigger hits in the corpus) only matters after `www`;
+  - `:` before whitespace starts nothing;
+  - `@` only marks the leaf, so email literals are searched for only in leaves that contain `@` (or a literal decoding to it), and only with GFM autolinks on.
+- **Also:** the backtick memo resets only when it was used, and there's no emphasis pass without delimiters.
+
+### R9. GC retention (V8)
+- **Getter literals:** `BlockLine` and `InlineContext` were object literals with getters, built once per parse. V8 gives each such literal its own hidden class in old space, and its getter closures reached the parser, so every parse's objects were old-to-young roots until the next full GC.
+  - Young-generation survival was 60–80%, even for a 20-byte document parsed in a loop. Classes with prototype getters fixed it: survival 4%, and scavenge time 472 → 38 ms per 3 s.
+  - Node, measured in separate processes: parse +24%, e2e +17%.
+- **Releasing block states:** finished block states and inline values are released when the tree is built. When a scavenge landed inside a large document, promoted parser objects had the same effect, and about 20% of Node runs took 4× the scavenge time. Now no run does: the mean is +3% and the median −1%.
+
+### R10. Phase 9 performance results
+See BENCHMARKS.md ("Phase 9, after the profiling loop" and the summary).
