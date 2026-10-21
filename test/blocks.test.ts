@@ -125,6 +125,14 @@ describe("robustness", () => {
     expect(tree.children[0]!.end).toBe(3);
   });
 
+  test("NUL becomes U+FFFD in link and definition destinations", () => {
+    const { tree } = parse(`[x]: /u${NUL}b\n\n[x] [y](/v${NUL}w) [z](<p${NUL}q>)`);
+    const def = tree.children[0]!;
+    expect(def.type === "definition" && def.url).toBe(`/u${REPLACEMENT}b`);
+    const html = toHtml(tree);
+    for (const url of ["/u%EF%BF%BDb", "/v%EF%BF%BDw", "p%EF%BF%BDq"]) expect(html).toContain(url);
+  });
+
   test("astral characters", () => {
     const src = "# 😀 x\n\n> 𝄞";
     const { tree } = parse(src);

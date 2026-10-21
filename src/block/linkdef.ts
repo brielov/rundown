@@ -4,6 +4,7 @@ import { definition, type Definition } from "../ast.ts";
 import {
   destEnd,
   destStart,
+  destPlain,
   scanLinkDestination,
   scanLinkLabel,
   scanLinkTitle,
@@ -62,6 +63,7 @@ export function parseDefinitions(
     if (afterDest < 0) break;
     const ds = destStart;
     const de = destEnd;
+    const plain = destPlain;
     // An unbracketed destination may not be empty.
     if (ds === de && t.charCodeAt(p) !== 60) break;
     p = afterDest;
@@ -88,7 +90,7 @@ export function parseDefinitions(
     }
     const rawLabel = t.slice(ls, le);
     const key = normalizeLabel(rawLabel);
-    const url = unescapeString(t, ds, de);
+    const url = plain ? t.slice(ds, de) : unescapeString(t, ds, de);
     const title = titleEnd >= 0 ? unescapeString(t, titleStart + 1, titleEnd - 1) : "";
     const def = definition(leaf.toSource(pos), leaf.toSource(defEnd), rawLabel, url, title);
     out.push(def);

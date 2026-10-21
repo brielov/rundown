@@ -56,6 +56,7 @@ import { scanAutolinkEmail, scanAutolinkUri } from "./autolink-scan.ts";
 import {
   destEnd,
   destStart,
+  destPlain,
   scanLinkDestination,
   scanLinkLabel,
   scanLinkTitle,
@@ -1048,6 +1049,7 @@ export class InlineParser {
       if (dEnd >= 0) {
         const ds = destStart;
         const de = destEnd;
+        const plain = destPlain;
         const titleStart = skipSpaceChars(t, dEnd, end);
         let titleEnd = titleStart;
         if (titleStart !== dEnd) {
@@ -1056,7 +1058,7 @@ export class InlineParser {
         }
         const close = skipSpaceChars(t, titleEnd, end);
         if (close < end && t.charCodeAt(close) === 41) {
-          url = trimSpaceChars(unescapeString(t, ds, de));
+          url = trimSpaceChars(plain ? t.slice(ds, de) : unescapeString(t, ds, de));
           title = titleEnd > titleStart ? unescapeString(t, titleStart + 1, titleEnd - 1) : "";
           matchEnd = close + 1;
         }

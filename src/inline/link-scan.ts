@@ -38,6 +38,8 @@ export function scanLinkLabel(s: string, i: number, end: number): number {
 /** Start/end of the destination found by the last `scanLinkDestination` (without `<>`). */
 export let destStart = 0;
 export let destEnd = 0;
+/** The destination has no `\\`, `&` or NUL: `unescapeString` would return it unchanged. */
+export let destPlain = true;
 
 function isSpaceOrControl(c: number): boolean {
   // cmark_isspace || cmark_iscntrl. NUL counts as U+FFFD (an ordinary character).
@@ -50,6 +52,7 @@ function isSpaceOrControl(c: number): boolean {
  * empty only when directly followed by `)` (inline links).
  */
 export function scanLinkDestination(s: string, i: number, end: number): number {
+  let plain = true;
   if (i < end && s.charCodeAt(i) === 60) {
     let p = i + 1;
     while (p < end) {
@@ -57,11 +60,17 @@ export function scanLinkDestination(s: string, i: number, end: number): number {
       if (c === 62) {
         destStart = i + 1;
         destEnd = p;
+        destPlain = plain;
         return p + 1;
       }
-      if (c === 92) p += 2;
-      else if (c === 10 || c === 13 || c === 60) return -1;
-      else p++;
+      if (c === 92) {
+        plain = false;
+        p += 2;
+      } else if (c === 10 || c === 13 || c === 60) return -1;
+      else {
+        if (c === 38 || c === 0) plain = false;
+        p++;
+      }
     }
     return -1;
   }
@@ -70,6 +79,7 @@ export function scanLinkDestination(s: string, i: number, end: number): number {
   while (p < end) {
     const c = s.charCodeAt(p);
     if (c === 92 && p + 1 < end && isAsciiPunct(s.charCodeAt(p + 1))) {
+      plain = false;
       p += 2;
     } else if (c === 40) {
       depth++;
@@ -83,12 +93,14 @@ export function scanLinkDestination(s: string, i: number, end: number): number {
       if (p === i) return -1;
       break;
     } else {
+      if (c === 38 || c === 0) plain = false;
       p++;
     }
   }
   if (depth !== 0) return -1;
   destStart = i;
   destEnd = p;
+  destPlain = plain;
   return p;
 }
 
