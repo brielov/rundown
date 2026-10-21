@@ -30,10 +30,12 @@ export function formatDiagnostics(
     const p = index.point(d.start);
     out.push(`${d.severity} [${d.code}] line ${p.line}, column ${p.column}: ${d.message}`);
     if (!excerpt) continue;
-    const lineStart = index.lineStarts[p.line - 1]!;
-    let lineEnd = lineStart;
-    while (lineEnd < src.length && src.charCodeAt(lineEnd) !== 10 && src.charCodeAt(lineEnd) !== 13)
-      lineEnd++;
+    const starts = index.lineStarts;
+    const lineStart = starts[p.line - 1]!;
+    // The next line's start, minus its line ending: no rescan of long lines per diagnostic.
+    let lineEnd = p.line < starts.length ? starts[p.line]! : src.length;
+    if (lineEnd > lineStart && src.charCodeAt(lineEnd - 1) === 10) lineEnd--;
+    if (lineEnd > lineStart && src.charCodeAt(lineEnd - 1) === 13) lineEnd--;
     let from = lineStart;
     let to = lineEnd;
     if (to - from > max) {

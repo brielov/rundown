@@ -258,4 +258,59 @@ describe("formatDiagnostics", () => {
     expect(lines[1]).toContain(":map");
     expect(lines[1]!.length).toBeLessThanOrEqual(2 + 1 + 40 + 1);
   });
+
+  test("linear in the number of diagnostics on one long line", () => {
+    const time = (n: number) => {
+      const src = " :map".repeat(n);
+      const { diagnostics } = md.parse(src);
+      let min = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now();
+        formatDiagnostics(diagnostics, src);
+        min = Math.min(min, performance.now() - t0);
+      }
+      return min;
+    };
+    time(1_000); // warm up
+    const a = time(4_000);
+    const b = time(8_000);
+    expect(b).toBeLessThan(Math.max(a * 3.5, 8));
+  });
+});
+
+describe("attributes named __proto__", () => {
+  const spec = { additionalAttributes: false, attributes: { ["__proto__"]: string() } };
+
+  test("are coerced into data", () => {
+    const md = createParser({ directives: { a: spec } });
+    const { tree, diagnostics } = md.parse(":a{__proto__=x}");
+    expect(diagnostics).toEqual([]);
+    const p = tree.children[0]!;
+    const node = p.type === "paragraph" ? p.children[0]! : null;
+    expect(node?.type === "textDirective" && Object.keys(node.data as object)).toEqual([
+      "__proto__",
+    ]);
+  });
+
+  test("stay in the JSON Schema", () => {
+    expect(JSON.parse(JSON.stringify(directiveJsonSchema(spec)))).toEqual({
+      type: "object",
+      properties: JSON.parse('{"__proto__":{"type":"string"}}'),
+      required: ["__proto__"],
+      additionalProperties: false,
+    });
+  });
+});
+
+test("Parser.describeDirectives describes what parse uses, not the mutable config", () => {
+  const config = {
+    directives: { chart } as Record<string, typeof chart>,
+    textDirectives: "strict" as "strict" | "reference",
+  };
+  const md = createParser(config);
+  config.directives = {};
+  config.textDirectives = "reference";
+  const out = md.describeDirectives();
+  expect(out).toContain("### chart");
+  expect(md.parse("::chart{type=pie src=/a.csv}").diagnostics).toEqual([]);
 });

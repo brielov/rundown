@@ -216,7 +216,8 @@ export function applyRegistry(
       }
     }
     // Coerce attributes.
-    const data: Record<string, unknown> = {};
+    // Null prototype, like `node.attributes`: an attribute may be called `__proto__`.
+    const data: Record<string, unknown> = Object.create(null);
     let valid = true;
     const schemas = spec.attributes;
     const ranges = record.ranges.get(node);

@@ -299,6 +299,7 @@ We mirror the limits of the spec's reference implementation. None of them change
   - attribute coercion; failures give `invalid-attribute`, with the value's offsets, or `missing-attribute`;
   - if anything failed, `data` stays `null` and `transform` doesn't run;
   - otherwise `data` holds the coerced values, and then `transform` runs. A throwing transform gives `transform-error`.
+  - `data`, like `attributes`, is a null-prototype object, so an attribute may be called `__proto__`.
 - **Alerts** are never "unknown". A spec registered as `note` also applies to `> [!NOTE]` (one concept downstream).
 - **`unknownDirectives: "text"`:**
   - a text directive becomes a text node with its source slice;

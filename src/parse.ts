@@ -83,6 +83,8 @@ export function createParser<const D extends DirectiveSpecs = {}>(
       specs.set(name, config.directives[name] as DirectiveSpec);
     }
   }
+  const described: Record<string, DirectiveSpec> = Object.create(null);
+  for (const [name, spec] of specs) described[name] = spec;
   const unknown = config.unknownDirectives ?? "keep";
   // Zero cost unless something has to happen to directives after parsing.
   const registry = specs.size > 0 || unknown !== "keep";
@@ -104,9 +106,10 @@ export function createParser<const D extends DirectiveSpecs = {}>(
       return callbacks as unknown as Record<string, DirectiveCallback<T>>;
     },
     describeDirectives(describe = {}) {
-      return describeDirectives(config.directives ?? {}, {
+      // From what `parse` uses, not `config`, which the caller may change afterwards.
+      return describeDirectives(described, {
         ...describe,
-        textDirectives: config.textDirectives ?? "strict",
+        textDirectives: options.strictTextDirectives ? "strict" : "reference",
         unknownDirectives: unknown,
       });
     },

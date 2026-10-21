@@ -173,7 +173,8 @@ export interface DirectiveJsonSchema {
  * as they are after coercion; a `custom` schema is a string described by its expectation.
  */
 export function directiveJsonSchema(spec: DirectiveSpec): DirectiveJsonSchema {
-  const properties: Record<string, AttributeJsonSchema> = {};
+  // Null prototype: an attribute may be called `__proto__` (attribute maps are null-prototype too).
+  const properties: Record<string, AttributeJsonSchema> = Object.create(null);
   const required: string[] = [];
   const attrs = spec.attributes ?? {};
   for (const key of Object.keys(attrs)) {
