@@ -98,7 +98,7 @@ const I_LIT = 1; // literal string in `val` (escape, entity), spanning t[s, e)
 const I_NODE = 2; // finished leaf node in `val`
 const I_DELIM = 3; // emphasis delimiter run; remaining text is t[s, e)
 const I_BRACKET = 4; // `[` or `![`; text is t[s, e)
-const I_WRAP = 5; // container node in `val`; children are items fc..lc
+const I_WRAP = 5; // container node in `val`; children are the items from `fc`
 
 /** openers_bottom column of a delimiter char: `*` 0, `_` 1, `~` 2. */
 function delimSlot(c: number): number {
@@ -170,8 +170,8 @@ export class InlineParser {
   private ie: number[] = [];
   private nx: number[] = [];
   private pv: number[] = [];
+  /** First child of an `I_WRAP` item (-1: none). */
   private fc: number[] = [];
-  private lc: number[] = [];
   private val: unknown[] = [];
   private n = 0;
   private head = -1;
@@ -395,8 +395,7 @@ export class InlineParser {
     this.is[i] = s;
     this.ie[i] = e;
     this.val[i] = val;
-    this.fc[i] = -1;
-    this.lc[i] = -1;
+    this.fc[i] = -1; // kept dense: holes would make the array holey (slower on V8)
     this.nx[i] = -1;
     this.pv[i] = this.tail;
     if (this.tail >= 0) this.nx[this.tail] = i;
@@ -937,10 +936,8 @@ export class InlineParser {
     this.ie[w] = 0;
     if (first === ci) {
       this.fc[w] = -1;
-      this.lc[w] = -1;
     } else {
       this.fc[w] = first;
-      this.lc[w] = last;
       this.pv[first] = -1;
       this.nx[last] = -1;
     }
@@ -1178,11 +1175,9 @@ export class InlineParser {
     this.val[bi] = node;
     if (first >= 0) {
       this.fc[bi] = first;
-      this.lc[bi] = this.tail;
       this.pv[first] = -1;
     } else {
       this.fc[bi] = -1;
-      this.lc[bi] = -1;
     }
     this.nx[bi] = -1;
     this.tail = bi;
