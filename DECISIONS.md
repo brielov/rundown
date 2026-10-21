@@ -311,6 +311,15 @@ We mirror the limits of the spec's reference implementation. None of them change
 - **Limitation:** specs written inline in `createParser({ directives: {...} })` give `transform` only the general node type. TypeScript computes the contextual type of a context-sensitive function before it fixes the type parameter being inferred from the same argument.
 - `transform` is declared with method syntax, so specific specs stay assignable to the general spec type.
 
+### X6. Describing directives to language models (level 6)
+- **Purpose:** the registry that validates directives also describes them, so a prompt can't drift from what the parser accepts. `describeDirectives(specs)` returns Markdown for a system prompt, `directiveJsonSchema(spec)` returns the attributes as JSON Schema, and `formatDiagnostics` turns diagnostics into plain-text feedback.
+- **Metadata:** `description`, `label`, `content` and `examples` on specs, and `withDescription(schema, text)` on attributes. They're optional and only read by the describers. Schemas gained `type`, `values` and `description` fields so the describers don't parse `expected`.
+- **Syntax primer:** only the kinds in use are explained. It tells the model to quote values (unquoted values are valid but break on spaces), to write `&quot;` inside them (D5), to nest containers with longer outer fences, and, under `textDirectives: "strict"`, not to put a text directive right after a letter or digit (D1). A test parses the primer's own snippets.
+- **`additionalAttributes: false`** (opt-in, default true so existing specs behave the same) reports each attribute without a schema as `unknown-attribute` at its value, like `invalid-attribute`, and leaves `data: null`. Models invent attributes; silently ignoring them hides the mistake from the feedback loop. `#id` and `.class` count as `id` and `class`.
+- **Messages:** `unknown-directive` lists the registered names when there are any, and `unknown-attribute` lists the allowed keys, so the feedback alone is enough to fix the output.
+- **`formatDiagnostics`:** document order (the registry emits in reverse), `severity [code] line L, column C: message`, then the source line it starts on, cut to `maxExcerpt` around the range.
+- **JSON Schema:** values are typed as after coercion (`integer`, `boolean`, …); a `custom` schema is a string whose description starts with its `expected`. `additionalProperties` follows `additionalAttributes`.
+
 ### H7. String, text and element renderers (level 6)
 - **`createStringRenderer`:** `text` is the identity by default and `fragment` concatenates. It uses the same `render` walk as everything else; no separate fast path was needed, since `toHtml` on `render` already beats a hand-written walker (see BENCHMARKS.md). `toHtml` is built on it.
 - **`toText`:**

@@ -16,6 +16,7 @@ toHtml(tree); // "<h1>Hello <em>world</em></h1>\n"
 - **Its own AST.** A discriminated union with one shape per node type and UTF-16 `start`/`end` offsets on every node. Lines and columns are computed lazily.
 - **Render to anything.** `render<T>` walks the tree with your callbacks; `toHtml`, `toText` and `toElements` (framework-agnostic `{ tag, props, children }`, handy for React) are built on it.
 - **Directives.** `:text[label]{attrs}`, `::leaf[label]{attrs}` and `:::container` blocks, following micromark-extension-directive, with a registry that validates and coerces attributes and reports diagnostics.
+- **Made for LLM output.** The directive registry can describe itself as a prompt section or JSON Schema, and its diagnostics come back as plain text a model can fix its answer from (see [Language models](#language-models)).
 - **GitHub alerts** (`> [!NOTE]`) and opt-in **emoji shortcodes** (`:tada:`).
 - **Extensible.** Add inline and block syntax; your code only runs at the trigger characters you register.
 - **Robust.** `parse` never throws, deep nesting can't overflow the stack, and a seeded fuzzer checks AST invariants and timing.
@@ -197,7 +198,7 @@ const html = toHtml(tree, {
 
 **Schemas:**
 - Helpers: `string()`, `number()`, `integer()`, `boolean()`, `oneOf(...)` and `custom(expected, fn)`.
-- Wrappers: `optional(s)` and `withDefault(s, value)`.
+- Wrappers: `optional(s)`, `withDefault(s, value)` and `withDescription(s, text)` (for [language models](#language-models)).
 - Coerced values go into `node.data`; the raw strings stay in `node.attributes`.
 
 **When something's wrong:**
@@ -310,6 +311,98 @@ type Inline =
 **References:** they're resolved at parse time. `link.kind` records the syntax, and `link.label` holds the normalized definition label. Definitions stay in the tree where they were written.
 
 See `src/ast.ts` for the full types and `DECISIONS.md` for every design and conformance decision.
+
+## Language models
+
+Directives give a model a way to ask for things in the middle of its answer: a chart, a callout, a mention, an embed. You register them once. The same registry then produces the prompt that tells the model what's available, validates the reply, and renders it.
+
+```ts
+import {
+  createParser, defineDirective, formatDiagnostics, integer, oneOf, string, toHtml,
+  withDefault, withDescription,
+} from "rundown";
+
+const chart = defineDirective({
+  kind: "leaf",
+  description: "Render a chart from a CSV file.",
+  label: "The chart's caption.",
+  additionalAttributes: false, // report invented attributes instead of ignoring them
+  attributes: {
+    type: withDescription(oneOf("pie", "bar", "line"), "Chart type."),
+    src: withDescription(string(), "URL of a CSV file."),
+    height: withDefault(integer(), 200),
+  },
+  examples: ["::chart[Revenue by region]{type=bar src=/data/revenue.csv}"],
+});
+
+const md = createParser({ directives: { chart }, unknownDirectives: "error" });
+
+const system = `You are a reporting assistant.\n\n${md.describeDirectives()}`;
+```
+
+`md.describeDirectives()` returns a Markdown section along these lines:
+
+````markdown
+## Directives
+
+You can use the directives below in your Markdown. Use only these: any other directive is an error.
+
+Directive syntax:
+
+- Leaf directive, on a line of its own: `::name[label]{key="value"}`.
+- `[label]` and `{…}` are optional. Separate attributes with spaces and put values in double quotes; …
+
+### chart
+
+Render a chart from a CSV file.
+
+Use it as a leaf directive: `::chart[…]{…}` on a line of its own.
+
+- Label: The chart's caption.
+- Attributes:
+  - `type` (one of "pie", "bar", "line", required): Chart type.
+  - `src` (a string, required): URL of a CSV file.
+  - `height` (an integer, default 200)
+  - No other attributes.
+
+Example:
+
+```markdown
+::chart[Revenue by region]{type=bar src=/data/revenue.csv}
+```
+````
+
+The syntax part only explains the directive kinds you registered. Options: `heading` (or `false`), `level` and `syntax: false`. The standalone `describeDirectives(specs, options)` does the same without a parser.
+
+When the reply comes back, parse it. If anything is wrong, `formatDiagnostics` gives the model something it can act on:
+
+```ts
+let reply = await complete({ system, messages });
+let { tree, diagnostics } = md.parse(reply);
+if (diagnostics.length > 0) {
+  messages.push(
+    { role: "assistant", content: reply },
+    { role: "user", content: `Fix these problems in your answer:\n\n${formatDiagnostics(diagnostics, reply)}` },
+  );
+  reply = await complete({ system, messages });
+  ({ tree, diagnostics } = md.parse(reply));
+}
+const html = toHtml(tree, { directives: md.renderers<string>({ chart: (node) => /* … */ "" }) });
+```
+
+```text
+error [invalid-attribute] line 3, column 14: Directive "chart", attribute "type": expected one of "pie", "bar", "line", got "donut"
+  ::chart{type=donut src=/a.csv color=red}
+error [unknown-attribute] line 3, column 37: Directive "chart" has no attribute "color" (allowed: type, src, height)
+  ::chart{type=donut src=/a.csv color=red}
+error [unknown-directive] line 5, column 1: Unknown directive "map" (known directives: chart)
+  ::map{q=paris}
+```
+
+**Details:**
+- `directiveJsonSchema(spec)` gives a directive's attributes as JSON Schema (`enum`, `default`, `required`, `additionalProperties`), for tool or structured-output definitions.
+- Test your examples with the parser that describes them, e.g. `expect(md.parse(example).diagnostics).toEqual([])`. A wrong example teaches the model wrong syntax.
+- Directives fit things your app does with the answer afterwards. When the model needs a result back before it can go on writing, such as fetching data, use your model API's tool calling.
 
 ## Conformance
 

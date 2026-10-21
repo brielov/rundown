@@ -4,6 +4,7 @@ import type { Root } from "./ast.ts";
 import { buildTree, type BuildConfig } from "./block/build.ts";
 import { BlockParser } from "./block/parser.ts";
 import { containerDirectiveBlock, leafDirectiveBlock } from "./directives/blocks.ts";
+import { describeDirectives, type DescribeOptions } from "./directives/describe.ts";
 import {
   applyRegistry,
   DirectiveRecord,
@@ -55,6 +56,13 @@ export interface Parser<D extends DirectiveSpecs = DirectiveSpecs> {
    * result as `directives` to `render`/`toHtml`.
    */
   renderers<T>(callbacks: DirectiveRenderers<D, T>): Record<string, DirectiveCallback<T>>;
+  /**
+   * Markdown describing the registered directives for a language model's prompt (see
+   * `describeDirectives`), with this parser's `textDirectives` and `unknownDirectives`.
+   */
+  describeDirectives(
+    options?: Omit<DescribeOptions, "textDirectives" | "unknownDirectives">,
+  ): string;
 }
 
 export function createParser<const D extends DirectiveSpecs = {}>(
@@ -94,6 +102,13 @@ export function createParser<const D extends DirectiveSpecs = {}>(
     },
     renderers<T>(callbacks: DirectiveRenderers<D, T>) {
       return callbacks as unknown as Record<string, DirectiveCallback<T>>;
+    },
+    describeDirectives(describe = {}) {
+      return describeDirectives(config.directives ?? {}, {
+        ...describe,
+        textDirectives: config.textDirectives ?? "strict",
+        unknownDirectives: unknown,
+      });
     },
   };
 }

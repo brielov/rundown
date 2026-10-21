@@ -9,6 +9,7 @@ export {
   type ParserConfig,
 } from "./parse.ts";
 export { LineIndex, lineIndex, pointAt, type Point } from "./position.ts";
+export { formatDiagnostics, type FormatDiagnosticsOptions } from "./diagnostics.ts";
 
 // Directive registry and attribute schemas.
 export {
@@ -31,12 +32,21 @@ export {
   optional,
   string,
   withDefault,
+  withDescription,
   type AttributeSchema,
   type AttributeSchemas,
+  type AttributeType,
   type Coerced,
   type DataOf,
   type Infer,
 } from "./directives/schema.ts";
+export {
+  describeDirectives,
+  directiveJsonSchema,
+  type AttributeJsonSchema,
+  type DescribeOptions,
+  type DirectiveJsonSchema,
+} from "./directives/describe.ts";
 
 // Syntax extensions.
 export type {

@@ -47,6 +47,19 @@ export interface DirectiveSpec<
   /** Attribute schemas; coerced values become the node's `data`. */
   attributes?: A;
   /**
+   * Whether attributes without a schema are allowed (default true). With `false`, each one
+   * gets an `"unknown-attribute"` diagnostic and the node keeps `data: null`.
+   */
+  additionalAttributes?: boolean;
+  /** What the directive does. This and the fields below are for `describeDirectives`. */
+  description?: string;
+  /** What the `[label]` holds. Leave it out if the directive takes no label. */
+  label?: string;
+  /** What goes inside a container directive. */
+  content?: string;
+  /** Example uses, in Markdown. */
+  examples?: readonly string[];
+  /**
    * Replace or annotate the node; runs after coercion succeeded. (Method syntax on purpose:
    * specific specs stay assignable to the general `DirectiveSpec`.)
    */
@@ -174,10 +187,11 @@ export function applyRegistry(
       // Alerts are a built-in concept, never "unknown".
       if (node.type === "containerDirective" && node.source === "alert") continue;
       if (unknown === "error") {
+        const known = specs.size > 0 ? ` (known directives: ${[...specs.keys()].join(", ")})` : "";
         diagnostics.push({
           severity: "error",
           code: "unknown-directive",
-          message: `Unknown directive "${node.name}"`,
+          message: `Unknown directive "${node.name}"${known}`,
           start: node.start,
           end: node.end,
         });
@@ -205,8 +219,23 @@ export function applyRegistry(
     const data: Record<string, unknown> = {};
     let valid = true;
     const schemas = spec.attributes;
+    const ranges = record.ranges.get(node);
+    if (spec.additionalAttributes === false) {
+      for (const key of Object.keys(node.attributes)) {
+        if (schemas !== undefined && Object.hasOwn(schemas, key)) continue;
+        valid = false;
+        const range = ranges?.[key];
+        const allowed = schemas === undefined ? [] : Object.keys(schemas);
+        diagnostics.push({
+          severity: "error",
+          code: "unknown-attribute",
+          message: `Directive "${node.name}" has no attribute "${key}" (${allowed.length > 0 ? `allowed: ${allowed.join(", ")}` : "it takes no attributes"})`,
+          start: range ? range[0] : node.start,
+          end: range ? range[1] : node.end,
+        });
+      }
+    }
     if (schemas !== undefined) {
-      const ranges = record.ranges.get(node);
       for (const key of Object.keys(schemas)) {
         const s = schemas[key]!;
         if (!Object.hasOwn(node.attributes, key)) {
