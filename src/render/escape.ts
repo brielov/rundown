@@ -7,9 +7,9 @@ const HTML_SPECIAL = /[&<>"]/;
  *
  * The first scan is native (`exec`; null when clean, the common case): text values reach
  * here as sliced, cons and flat strings, and a `charCodeAt` loop over that mix runs 4x slower
- * on V8 (megamorphic); `exec` also has the lowest per-call cost there. After a hit, the next
- * special is looked for inline over a few chars first (dense text like code would otherwise
- * pay a regex call per char), then natively.
+ * on V8 (megamorphic); `exec` also has the lowest per-call cost there. After a hit, the scan
+ * continues inline while specials are dense (a regex call per char made text like `<<<` 3x
+ * slower) and goes native again after a few clean chars.
  */
 export function escapeHtml(s: string): string {
   const m = HTML_SPECIAL.exec(s);
@@ -17,24 +17,20 @@ export function escapeHtml(s: string): string {
   const len = s.length;
   let out = "";
   let last = 0;
-  let at = m.index;
-  while (at >= 0) {
-    if (at > last) out += s.slice(last, at);
-    const c = s.charCodeAt(at);
-    out += c === 38 ? "&amp;" : c === 60 ? "&lt;" : c === 62 ? "&gt;" : "&quot;";
-    last = at + 1;
-    const stop = last + 4 < len ? last + 4 : len;
-    let i = last;
-    while (i < stop) {
-      const d = s.charCodeAt(i);
-      if (d === 38 || d === 60 || d === 62 || d === 34) break;
-      i++;
-    }
-    if (i < stop) at = i;
-    else if (stop === len) at = -1;
-    else {
-      const j = s.slice(stop).search(HTML_SPECIAL);
-      at = j < 0 ? -1 : stop + j;
+  // Clean chars since the last hit: after a few, the rest is searched natively.
+  let gap = 0;
+  for (let i = m.index; i < len; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 38 || c === 60 || c === 62 || c === 34) {
+      if (i > last) out += s.slice(last, i);
+      out += c === 38 ? "&amp;" : c === 60 ? "&lt;" : c === 62 ? "&gt;" : "&quot;";
+      last = i + 1;
+      gap = 0;
+    } else if (++gap > 4) {
+      const j = s.slice(i).search(HTML_SPECIAL);
+      if (j < 0) break;
+      i += j - 1;
+      gap = 0;
     }
   }
   return last < len ? out + s.slice(last) : out;

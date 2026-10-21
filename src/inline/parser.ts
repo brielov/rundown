@@ -303,6 +303,7 @@ export class InlineParser {
     this.nb = 0;
     this.lastBracket = -1;
     this.sawAt = false;
+    if (this.autolinks && this.extMask[64] === 0) this.trig[64] = T_AT;
     if (this.scannedBackticks || this.backticks.length > 0) {
       // Fresh memo only when the last leaf used it (truncating makes V8 regrow it).
       this.scannedBackticks = false;
@@ -324,7 +325,9 @@ export class InlineParser {
         // Cheap rejections for the commonest triggers that rarely start anything (exactly
         // the cases their handlers reject first). `@` only marks the leaf (see T_AT).
         if (c === 64) {
+          // Once is enough: stop triggering on `@` for the rest of this leaf.
           this.sawAt = true;
+          trig[64] = 0;
           pos++;
           continue;
         }
@@ -333,10 +336,16 @@ export class InlineParser {
           pos++;
           continue;
         }
-        // `:` before whitespace or the end: no `://` (handleUrl), no directive name.
+        // `:` before whitespace or the end: no `://` (handleUrl), no directive name. After an
+        // unescaped `:` (pending text, so not `\\:`): no letters for a scheme, no directive.
         if (c === 58) {
           const d = pos + 1 < end ? t.charCodeAt(pos + 1) : 32;
-          if (d === 32 || d === 9 || d === 10) {
+          if (
+            d === 32 ||
+            d === 9 ||
+            d === 10 ||
+            (textStart < pos && pos > this.lo && t.charCodeAt(pos - 1) === 58)
+          ) {
             pos++;
             continue;
           }
