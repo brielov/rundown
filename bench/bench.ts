@@ -80,6 +80,15 @@ const inputs: Case[] = [
     bytes: bytes(large),
   },
 ];
+/**
+ * Forces a string flat. Renderers build ropes; whoever consumes the HTML (writes it out,
+ * encodes it) pays for flattening, so the "flattened output" groups include that cost.
+ */
+let flatSink = 0;
+const flat = (s: string) => {
+  flatSink ^= s.length === 0 ? 0 : s.charCodeAt(s.length >> 1);
+};
+
 const each = (input: Case, f: (s: string) => unknown) =>
   input.name === "corpus"
     ? () => {
@@ -144,6 +153,21 @@ if (mode === "all" || mode === "render") {
         for (const t of markedTokens) MarkedParser.parse(t);
       });
     });
+    const g = `render, flattened output · ${input.group}`;
+    group(g, () => {
+      add(g, "ours (toHtml)", input.bytes, () => {
+        for (const t of ourTrees) flat(toHtml(t));
+      });
+      add(g, "ours (direct walker baseline)", input.bytes, () => {
+        for (const t of ourTrees) flat(directHtml(t));
+      });
+      add(g, "markdown-it", input.bytes, () => {
+        for (const t of mdTokens) flat(md.renderer.render(t, md.options, {}));
+      });
+      add(g, "marked (parser)", input.bytes, () => {
+        for (const t of markedTokens) flat(MarkedParser.parse(t));
+      });
+    });
   }
 }
 
@@ -181,6 +205,35 @@ if (mode === "all" || mode === "e2e") {
         "micromark",
         input.bytes,
         each(input, (s) => micromark(s, micromarkOptions)),
+      );
+    });
+    const g = `e2e, flattened output · ${input.group}`;
+    group(g, () => {
+      add(
+        g,
+        "ours",
+        input.bytes,
+        each(input, (s) => flat(toHtml(parse(s).tree))),
+      );
+      if (bunMarkdown) {
+        add(
+          g,
+          "Bun.markdown (native)",
+          input.bytes,
+          each(input, (s) => flat(bunMarkdown.html(s, bunOptions))),
+        );
+      }
+      add(
+        g,
+        "markdown-it",
+        input.bytes,
+        each(input, (s) => flat(md.render(s))),
+      );
+      add(
+        g,
+        "marked",
+        input.bytes,
+        each(input, (s) => flat(marked.parse(s, { async: false }) as string)),
       );
     });
   }
