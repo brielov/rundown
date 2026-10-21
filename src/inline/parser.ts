@@ -320,11 +320,27 @@ export class InlineParser {
         continue;
       }
       const ext = this.extMask[c]!;
-      if (c === 64 && ext === 0) {
-        // `@` only marks the leaf (see T_AT); no dispatch.
-        this.sawAt = true;
-        pos++;
-        continue;
+      if (ext === 0) {
+        // Cheap rejections for the commonest triggers that rarely start anything (exactly
+        // the cases their handlers reject first). `@` only marks the leaf (see T_AT).
+        if (c === 64) {
+          this.sawAt = true;
+          pos++;
+          continue;
+        }
+        // `.`: only `www.` (handleWww) uses it.
+        if (c === 46 && t.charCodeAt(pos - 1) !== 119) {
+          pos++;
+          continue;
+        }
+        // `:` before whitespace or the end: no `://` (handleUrl), no directive name.
+        if (c === 58) {
+          const d = pos + 1 < end ? t.charCodeAt(pos + 1) : 32;
+          if (d === 32 || d === 9 || d === 10) {
+            pos++;
+            continue;
+          }
+        }
       }
       let r = -1;
       if ((ext & 1) !== 0) r = this.runExtensions(this.extBefore[c]!, textStart, pos);
