@@ -276,12 +276,13 @@ export class InlineParser {
    * Parses `leaf.text[from, limit)` into nodes. Block content is right-trimmed first (cmark);
    * directive labels are parsed as they are (`trim = false`).
    */
-  parse(leaf: LeafText, from: number, limit = leaf.text.length, trim = true): Inline[] {
-    let t = leaf.text;
+  parse(leaf: LeafText, from: number, limit = leaf.length, trim = true): Inline[] {
+    let t: string;
     let shift = 0;
     this.windowed = leaf.base >= 0;
-    if (this.windowed) {
-      t = this.source;
+    if (!this.windowed) t = leaf.text;
+    else {
+      t = leaf.src;
       shift = leaf.base;
       from += shift;
       limit += shift;

@@ -129,13 +129,19 @@ function leafOf(s: string, c: BlockState): LeafText {
 }
 
 /** First text offset at or after `from` that isn't a space, tab or line ending. */
-function skipLeadingSpace(t: string, from: number): number {
-  while (from < t.length) {
-    const c = t.charCodeAt(from);
+function skipLeadingSpace(leaf: LeafText, from: number): number {
+  // Verbatim leaves are read on the source (see `LeafText.base`).
+  const verbatim = leaf.base >= 0;
+  const t = verbatim ? leaf.src : leaf.text;
+  const off = verbatim ? leaf.base : 0;
+  const end = off + leaf.length;
+  let i = off + from;
+  while (i < end) {
+    const c = t.charCodeAt(i);
     if (c !== 32 && c !== 9 && c !== 10) break;
-    from++;
+    i++;
   }
-  return from;
+  return i - off;
 }
 
 /** Everything the tree builder needs besides the block states (compiled once per parser). */
@@ -192,7 +198,7 @@ class TreeBuilder {
     if (fromLine === 0 && c.definitions !== null) for (const d of c.definitions) out.push(d);
     const leaf = fromLine === 0 ? leafOf(this.s, c) : joinLines(this.s, c.lines!, fromLine);
     const base = fromLine > 0 ? 0 : taskFrom >= 0 ? taskFrom : c.contentFrom;
-    const from = skipLeadingSpace(leaf.text, base);
+    const from = skipLeadingSpace(leaf, base);
     const start = from > 0 || fromLine > 0 ? leaf.toSource(from) : c.start;
     const children = this.inline.parse(leaf, from);
     // A task marker followed by nothing leaves no paragraph (like cmark-gfm).
@@ -230,7 +236,7 @@ class TreeBuilder {
     let start = c.start;
     if (c.lines !== null) {
       const leaf = leafOf(this.s, c);
-      const from = skipLeadingSpace(leaf.text, c.contentFrom);
+      const from = skipLeadingSpace(leaf, c.contentFrom);
       if (c.setext && c.contentFrom > 0) start = leaf.toSource(from);
       children = this.inline.parse(leaf, from);
     }
@@ -256,10 +262,11 @@ class TreeBuilder {
   /** Inline content of a single-line source range, unparsed-trimmed (directive labels). */
   private inlineRange(start: number, end: number): Inline[] {
     const leaf = new LeafText();
-    leaf.text = this.s.slice(start, end);
+    leaf.src = this.s;
+    leaf.length = end - start;
     leaf.base = start;
     leaf.lineCount = 1;
-    return this.inline.parseLabel(leaf, 0, leaf.text.length);
+    return this.inline.parseLabel(leaf, 0, leaf.length);
   }
 
   /** Builds an extension block's node (`children` for containers). Never throws. */

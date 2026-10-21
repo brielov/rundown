@@ -3,16 +3,36 @@
 // tabs). `LeafText` joins them with "\n" and maps text offsets back to source offsets.
 
 export class LeafText {
-  /** Lines joined with "\n" (no trailing newline). */
-  text = "";
   /**
    * When >= 0, the text is a verbatim slice of the source starting here (lines contiguous,
-   * LF-separated, no synthetic spaces) and offsets map by addition.
+   * LF-separated, no synthetic spaces), `src[base, base + length)`, and offsets map by
+   * addition. Such text is only sliced if `text` is read: parsers scan `src` directly (on
+   * JavaScriptCore a slice is a lazy substring that the first character access copies).
    */
   base = -1;
+  /** The source (verbatim leaves). */
+  src = "";
+  /** Length of the text. */
+  length = 0;
+  private joined: string | null = null;
   /** Per line: [textStart, srcStart, extraSpaces, srcEnd] (unused when `base >= 0`). */
   map: Int32Array = EMPTY;
   lineCount = 0;
+
+  /** Lines joined with "\n" (no trailing newline). */
+  get text(): string {
+    let t = this.joined;
+    if (t === null) {
+      t = this.base >= 0 ? this.src.slice(this.base, this.base + this.length) : "";
+      this.joined = t;
+    }
+    return t;
+  }
+
+  set text(t: string) {
+    this.joined = t;
+    this.length = t.length;
+  }
 
   /** Source offset of text offset `c`. Synthetic tab spaces map to the tab itself. */
   toSource(c: number): number {
@@ -58,8 +78,9 @@ export function joinLines(s: string, lines: readonly number[], from = 0): LeafTe
   }
   if (contiguous) {
     const start = lines[from * 3]!;
-    out.text = s.slice(start, lines[(from + n) * 3 - 2]!);
+    out.src = s;
     out.base = start;
+    out.length = lines[(from + n) * 3 - 2]! - start;
     out.lineCount = n;
     return out;
   }

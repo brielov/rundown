@@ -115,8 +115,9 @@ export function cellText(s: string, start: number, end: number): LeafText {
   const out = new LeafText();
   let i = nextEscapedPipe(s, start, end);
   if (i < 0) {
-    out.text = s.slice(start, end);
+    out.src = s;
     out.base = start;
+    out.length = end - start;
     out.lineCount = 1;
     return out;
   }
