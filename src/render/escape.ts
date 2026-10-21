@@ -1,42 +1,30 @@
 // HTML escaping, matching cmark-gfm's escape_html and houdini_escape_href.
 
-/** Escapes `&`, `<`, `>` and `"`. Returns the input unchanged when nothing needs escaping. */
-export function escapeHtml(s: string): string {
-  const len = s.length;
-  let i = firstSpecial(s);
-  if (i < 0) return s;
-  let out = s.slice(0, i);
-  let last = i;
-  for (; i < len; i++) {
-    const c = s.charCodeAt(i);
-    let rep: string;
-    if (c === 38) rep = "&amp;";
-    else if (c === 60) rep = "&lt;";
-    else if (c === 62) rep = "&gt;";
-    else if (c === 34) rep = "&quot;";
-    else continue;
-    if (i > last) out += s.slice(last, i);
-    out += rep;
-    last = i + 1;
-  }
-  if (last < len) out += s.slice(last);
-  return out;
-}
+const HTML_SPECIAL = /[&<>"]/;
 
 /**
- * Index of the first `&<>"`, or -1. Native `indexOf` handles every string representation
- * (sliced, cons, internalized...) alike; a `charCodeAt` loop here went megamorphic on V8 as
- * soon as constant strings were escaped (35% slower rendering), and is slower on both engines.
+ * Escapes `&`, `<`, `>` and `"`. Returns the input unchanged when nothing needs escaping.
+ *
+ * Every scan is a native regex: text values reach here as sliced, cons and flat strings, and
+ * a `charCodeAt` loop over that mix runs 4x slower on V8 (megamorphic). The first scan is
+ * `exec` (null when clean, the common case), which has the lowest per-call cost on V8 (18%
+ * more calls/s than `search`) and ties on JavaScriptCore; later ones are `search` on the rest.
  */
-function firstSpecial(s: string): number {
-  let i = s.indexOf("&");
-  let j = s.indexOf("<");
-  if (j >= 0 && (i < 0 || j < i)) i = j;
-  j = s.indexOf(">");
-  if (j >= 0 && (i < 0 || j < i)) i = j;
-  j = s.indexOf('"');
-  if (j >= 0 && (i < 0 || j < i)) i = j;
-  return i;
+export function escapeHtml(s: string): string {
+  const m = HTML_SPECIAL.exec(s);
+  if (m === null) return s;
+  let i = m.index;
+  let out = "";
+  let last = 0;
+  while (i >= 0) {
+    const at = last + i;
+    const c = s.charCodeAt(at);
+    out +=
+      s.slice(last, at) + (c === 38 ? "&amp;" : c === 60 ? "&lt;" : c === 62 ? "&gt;" : "&quot;");
+    last = at + 1;
+    i = s.slice(last).search(HTML_SPECIAL);
+  }
+  return out + s.slice(last);
 }
 
 // houdini's HREF_SAFE: alphanumerics and -_.+!*(),%#@?=;:/$~ pass through; & and ' are
@@ -62,9 +50,10 @@ function pct(b: number): string {
 /** Escapes a URL for an `href`/`src` attribute, like cmark-gfm's houdini_escape_href. */
 export function escapeHref(s: string): string {
   const len = s.length;
-  // Native search for the first unsafe char, for the same reason as `firstSpecial`.
-  let i = s.search(HREF_UNSAFE);
-  if (i < 0) return s;
+  // Native scan for the first unsafe char, for the same reasons as in `escapeHtml`.
+  const m = HREF_UNSAFE.exec(s);
+  if (m === null) return s;
+  let i = m.index;
   let out = s.slice(0, i);
   for (; i < len; i++) {
     let c = s.charCodeAt(i);

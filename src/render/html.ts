@@ -48,9 +48,18 @@ const FILTERED_TAGS = [
   "plaintext",
 ];
 
+/** Lowercase first letters of the filtered names, for a quick reject. */
+const FILTERED_FIRST = /* @__PURE__ */ (() => {
+  const t = new Uint8Array(128);
+  for (const name of FILTERED_TAGS) t[name.charCodeAt(0)] = 1;
+  return t;
+})();
+
 function isFilteredTag(s: string, lt: number): boolean {
   let i = lt + 1;
   if (s.charCodeAt(i) === 47) i++; // `/`
+  const first = s.charCodeAt(i) | 0x20;
+  if (first >= 128 || FILTERED_FIRST[first] === 0) return false;
   for (const name of FILTERED_TAGS) {
     let j = 0;
     while (j < name.length && (s.charCodeAt(i + j) | 0x20) === name.charCodeAt(j)) j++;

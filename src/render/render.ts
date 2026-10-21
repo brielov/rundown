@@ -87,7 +87,9 @@ const compiledCache = new WeakMap<object, Compiled<unknown>>();
 function compile<T>(renderer: Renderer<T>): Compiled<T> {
   let c = compiledCache.get(renderer) as Compiled<T> | undefined;
   if (c !== undefined) return c;
-  const nodes: Record<string, AnyCallback<T> | undefined> = Object.create(null);
+  // A `__proto__: null` literal stays a fast-mode object on V8 (`Object.create(null)` is a
+  // hash table), and has no inherited keys like `constructor`.
+  const nodes: Record<string, AnyCallback<T> | undefined> = { __proto__: null } as never;
   if (renderer.nodes) {
     for (const key of Object.keys(renderer.nodes)) {
       const fn = (renderer.nodes as Record<string, unknown>)[key];
@@ -119,6 +121,9 @@ function compile<T>(renderer: Renderer<T>): Compiled<T> {
 }
 
 const EMPTY: never[] = Object.freeze([]) as unknown as never[];
+
+/** Nesting depth rendered by recursion before switching to the explicit stack. */
+const MAX_RECURSION = 256;
 
 /** Children a renderer walks for a node: `label` for text/leaf directives. */
 function childrenOf(node: Node): readonly Node[] | undefined {
@@ -194,12 +199,58 @@ class Walker<T> implements RenderContext<T> {
 
   /** Renders `nodes` as siblings; returns the non-null results. */
   walk(nodes: readonly Node[]): T[] {
+    return this.list(nodes, 0);
+  }
+
+  /**
+   * Renders siblings recursively while shallow (no frame-stack bookkeeping); subtrees deeper
+   * than `MAX_RECURSION` continue on the explicit stack of `deep`.
+   */
+  private list(nodes: readonly Node[], depth: number): T[] {
+    const result: T[] = [];
+    const renderer = this.c.renderer;
+    const parents = this.parents;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]!;
+      const type = node.type;
+      let r: T | null;
+      if (type === "text") {
+        // Text is the most common node: skip the children lookup and the dispatch.
+        this.index = i;
+        this.current = node;
+        r = renderer.text(node.value, node);
+      } else {
+        // `childrenOf`, with the type already read (each read is a megamorphic load).
+        const ch =
+          type === "textDirective" || type === "leafDirective"
+            ? (node as DirectiveNode).label
+            : (node as { children?: Node[] }).children;
+        let rendered: T[] = EMPTY;
+        if (ch !== undefined && ch.length > 0) {
+          parents.push(node as Parent);
+          rendered = depth < MAX_RECURSION ? this.list(ch, depth + 1) : this.deep(ch);
+          parents.pop();
+        }
+        this.index = i;
+        this.current = node;
+        const fn = this.c.nodes[type];
+        r = fn === undefined ? renderer.fragment(rendered) : fn(node, rendered, this);
+      }
+      if (r !== null) result.push(r);
+    }
+    this.current = null;
+    return result;
+  }
+
+  /** `walk` on an explicit frame stack: any depth. */
+  private deep(nodes: readonly Node[]): T[] {
     const result: T[] = [];
     const parents = this.parents;
     const kids = this.kids;
     const pos = this.pos;
     const out = this.out;
     const idx = this.idx;
+    const renderer = this.c.renderer;
     const base = kids.length;
     let top = base - 1;
 
@@ -224,6 +275,14 @@ class Walker<T> implements RenderContext<T> {
         if (p < list.length) {
           pos[top] = p + 1;
           const child = list[p]!;
+          // Text is the most common node: skip the children lookup and the dispatch.
+          if (child.type === "text") {
+            this.index = p;
+            this.current = child;
+            const r = renderer.text(child.value, child);
+            if (r !== null) out[top]!.push(r);
+            continue;
+          }
           const cc = childrenOf(child);
           if (cc === undefined || cc.length === 0) {
             const r = this.call(child, EMPTY, p);
