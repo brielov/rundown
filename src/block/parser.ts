@@ -109,7 +109,7 @@ export class BlockParser {
         if (c < 128) (this.blockExt[c] ??= []).push(ext);
       }
     }
-    this.line = this.makeLine();
+    this.line = new LineView(this);
     this.s = s;
     this.len = s.length;
     this.options = options;
@@ -154,7 +154,7 @@ export class BlockParser {
     return i < this.lineEnd ? this.s.charCodeAt(i) : 10;
   }
 
-  private findFirstNonspace(): void {
+  findFirstNonspace(): void {
     if (this.firstNonspace <= this.offset) {
       const s = this.s;
       const end = this.lineEnd;
@@ -180,7 +180,7 @@ export class BlockParser {
     this.blank = this.firstNonspace >= this.lineEnd;
   }
 
-  private advanceOffset(count: number, columns: boolean): void {
+  advanceOffset(count: number, columns: boolean): void {
     const s = this.s;
     const end = this.lineEnd;
     while (count > 0 && this.offset < end) {
@@ -632,43 +632,6 @@ export class BlockParser {
   }
 
   /** The line view handed to block extensions (reads the live line state). */
-  private makeLine(): BlockLine {
-    // oxlint-disable-next-line typescript/no-this-alias
-    const p = this;
-    return {
-      get source() {
-        return p.s;
-      },
-      get lineStart() {
-        return p.lineStart;
-      },
-      get lineEnd() {
-        return p.lineEnd;
-      },
-      get offset() {
-        return p.offset;
-      },
-      get firstNonspace() {
-        p.findFirstNonspace();
-        return p.firstNonspace;
-      },
-      get indent() {
-        p.findFirstNonspace();
-        return p.indent;
-      },
-      get blank() {
-        p.findFirstNonspace();
-        return p.blank;
-      },
-      advance(columns) {
-        p.advanceOffset(columns, true);
-      },
-      skipRest() {
-        p.advanceOffset(p.lineEnd - p.offset, false);
-      },
-    };
-  }
-
   /** Tries block extensions for the line's first character; opens the first that matches. */
   private tryExtensions(
     container: BlockState,
@@ -920,4 +883,46 @@ function listIsTight(list: BlockState): boolean {
     }
   }
   return true;
+}
+
+/**
+ * The `BlockLine` extensions see: a view of the parser's current line. A class rather than an
+ * object literal with getters, for the reason given on the inline parser's `Context`.
+ */
+class LineView implements BlockLine {
+  private readonly p: BlockParser;
+  constructor(p: BlockParser) {
+    this.p = p;
+  }
+  get source(): string {
+    return this.p.s;
+  }
+  get lineStart(): number {
+    return this.p.lineStart;
+  }
+  get lineEnd(): number {
+    return this.p.lineEnd;
+  }
+  get offset(): number {
+    return this.p.offset;
+  }
+  get firstNonspace(): number {
+    this.p.findFirstNonspace();
+    return this.p.firstNonspace;
+  }
+  get indent(): number {
+    this.p.findFirstNonspace();
+    return this.p.indent;
+  }
+  get blank(): boolean {
+    this.p.findFirstNonspace();
+    return this.p.blank;
+  }
+  advance(columns: number): void {
+    this.p.advanceOffset(columns, true);
+  }
+  skipRest(): void {
+    const p = this.p;
+    p.advanceOffset(p.lineEnd - p.offset, false);
+  }
 }

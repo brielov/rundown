@@ -1,5 +1,7 @@
 // A/B: the working tree's src/ against a snapshot (`cp -r src <dir>`), in one process with
 // interleaved rounds so machine load hits both alike. Prints the median per-round speedup.
+// Both sides share one heap, so a change in GC behaviour (survival, retention) shows up on
+// both: compare those with `bench/profile/run.ts` in separate processes instead.
 // Both sides load the same way (dynamic import of TypeScript), so this also runs unbundled on
 // Node 24, which strips types: `node bench/profile/ab.ts <dir> render`.
 // Usage: bun bench/profile/ab.ts <snapshot-src-dir> parse|render|render-flat|e2e|e2e-flat [rounds]

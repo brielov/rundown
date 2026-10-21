@@ -141,8 +141,8 @@ export class InlineParser {
   private readonly extAfter: (InlineExtension[] | undefined)[] = [];
   private readonly ctx: InlineContext;
   /** Pending-text start for the extension call in progress (advanced by `ctx.add`). */
-  private extTextStart = 0;
-  private extAdded = false;
+  extTextStart = 0;
+  extAdded = false;
   private readonly strict: boolean;
   private readonly trig = new Uint8Array(128);
   private readonly config: InlineConfig;
@@ -151,15 +151,15 @@ export class InlineParser {
   private sub: InlineParser | null = null;
 
   // Current leaf.
-  private t = "";
-  private end = 0;
+  t = "";
+  end = 0;
   private from = 0;
   /**
    * Start of the leaf's text in `t`. A leaf that is a verbatim slice of the source is parsed
    * in place (`t` is the source, positions are source offsets, `shift` is the slice start):
    * scanning a flat string is about 1.5x faster on V8 than scanning a sliced one.
    */
-  private lo = 0;
+  lo = 0;
   private shift = 0;
   private windowed = false;
   private leaf: LeafText | null = null;
@@ -197,7 +197,7 @@ export class InlineParser {
   private bAfter: boolean[] = [];
   private bPrev: number[] = [];
   private nb = 0;
-  private lastBracket = -1;
+  lastBracket = -1;
 
   // Anti-quadratic memos, reset per leaf.
   private backticks: number[] = [];
@@ -250,39 +250,7 @@ export class InlineParser {
         if (trig[c] === 0) trig[c] = T_EXT;
       }
     }
-    this.ctx = this.makeContext();
-  }
-
-  private makeContext(): InlineContext {
-    // One object per parser; its getters read the current parse state.
-    // oxlint-disable-next-line typescript/no-this-alias
-    const p = this;
-    return {
-      get text() {
-        return p.t;
-      },
-      get end() {
-        return p.end;
-      },
-      get textStart() {
-        return p.extTextStart;
-      },
-      get inBracket() {
-        return p.lastBracket >= 0;
-      },
-      sourceOffset: (offset) => p.src(offset),
-      get start() {
-        return p.lo;
-      },
-      parseInline: (start, end) => p.parseIn(start, end),
-      add(node, start, end) {
-        if (start < p.extTextStart) start = p.extTextStart;
-        p.flushText(p.extTextStart, start);
-        p.addItem(I_NODE, start, end, node);
-        p.extTextStart = end;
-        p.extAdded = true;
-      },
-    };
+    this.ctx = new Context(this);
   }
 
   /** Runs extensions at `pos`; returns the position after a match, or -1. */
@@ -418,7 +386,7 @@ export class InlineParser {
   // -------------------------------------------------------------------------
   // Items
 
-  private addItem(kind: number, s: number, e: number, val: unknown): number {
+  addItem(kind: number, s: number, e: number, val: unknown): number {
     // Literals (escapes, entities, footnote fallbacks) can decode to `@` the scan never saw.
     if (kind === I_LIT && (val as string).indexOf("@") >= 0) this.sawAt = true;
     const i = this.n++;
@@ -436,7 +404,7 @@ export class InlineParser {
     return i;
   }
 
-  private flushText(start: number, end: number): void {
+  flushText(start: number, end: number): void {
     if (end > start) this.addItem(I_TEXT, start, end, null);
   }
 
@@ -449,7 +417,7 @@ export class InlineParser {
     else this.tail = p;
   }
 
-  private src(offset: number): number {
+  src(offset: number): number {
     return this.windowed ? offset : this.leaf!.toSource(offset);
   }
 
@@ -812,7 +780,7 @@ export class InlineParser {
   }
 
   /** `parseLabel` on the current leaf, for `t` positions. */
-  private parseIn(start: number, end: number): Inline[] {
+  parseIn(start: number, end: number): Inline[] {
     return this.parseLabel(this.leaf!, start - this.shift, end - this.shift);
   }
 
@@ -1389,6 +1357,48 @@ function indexIn(t: string, needle: string, from: number, end: number): number {
     if (t.charCodeAt(i) === first && t.startsWith(needle, i)) return i;
   }
   return -1;
+}
+
+/**
+ * The `InlineContext` extensions see: a view of the parser's current state. A class, not an
+ * object literal with getters: V8 gives each such literal its own hidden class, which lives
+ * in old space and (through the getters' closures) kept every parse's objects alive across
+ * scavenges until the next full GC (60-80% young-generation survival).
+ */
+class Context implements InlineContext {
+  private readonly p: InlineParser;
+  constructor(p: InlineParser) {
+    this.p = p;
+  }
+  get text(): string {
+    return this.p.t;
+  }
+  get start(): number {
+    return this.p.lo;
+  }
+  get end(): number {
+    return this.p.end;
+  }
+  get textStart(): number {
+    return this.p.extTextStart;
+  }
+  get inBracket(): boolean {
+    return this.p.lastBracket >= 0;
+  }
+  sourceOffset(offset: number): number {
+    return this.p.src(offset);
+  }
+  parseInline(start: number, end: number): Inline[] {
+    return this.p.parseIn(start, end);
+  }
+  add(node: Inline, start: number, end: number): void {
+    const p = this.p;
+    if (start < p.extTextStart) start = p.extTextStart;
+    p.flushText(p.extTextStart, start);
+    p.addItem(I_NODE, start, end, node);
+    p.extTextStart = end;
+    p.extAdded = true;
+  }
 }
 
 /** cmark_isspace: space, tab, LF, VT, FF, CR. */
