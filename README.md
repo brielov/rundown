@@ -22,14 +22,17 @@ toHtml(tree); // "<h1>Hello <em>world</em></h1>\n"
 - **Robust.** `parse` never throws, deep nesting can't overflow the stack, and a seeded fuzzer checks AST invariants and timing.
 - **Zero runtime dependencies.** Runs in Bun, Node 20+ and browsers.
 
-## Getting it
+## Install
 
-rundown isn't published to npm. Clone the repository and either:
+rundown is not published to npm. Install it directly from GitHub and pin to a tag:
 
-- import `src/index.ts` directly from a Bun or TypeScript project, or
-- run `bun run build` to get `dist/` (ESM plus `.d.ts` files) and copy or link it into your project.
+```sh
+bun add github:brielov/rundown#v0.1.0
+```
 
-The emoji table is a separate entry point, `src/emoji/index.ts` (`dist/emoji/`), so it's only bundled when you import it. The examples below import from `"rundown"`; adjust the specifier to wherever you put it.
+The package ships its TypeScript source (`exports` point at `src/`), so it needs a runtime or bundler that compiles TypeScript in dependencies, such as Bun. Node won't strip types inside `node_modules`; for plain Node, clone the repository and run `bun run build`, which writes ESM and `.d.ts` files to `dist/`.
+
+The emoji table is a separate entry point, `rundown/emoji`, so it's only bundled when you import it.
 
 ## Usage
 
