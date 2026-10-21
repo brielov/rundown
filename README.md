@@ -299,7 +299,7 @@ See `src/ast.ts` for the full types and `DECISIONS.md` for every design and conf
 - `extensions.txt`: 30 / 30;
 - our own `spec/alerts.md`, `spec/emoji.md` and `spec/directives.md`, which includes micromark-extension-directive's fixtures, ported. All 300 pass.
 
-**Performance.** `bun run bench` (Bun) and `bun run bench:node` (Node) run mitata against `Bun.markdown`, markdown-it, marked and micromark. Results are in `BENCHMARKS.md`. End to end on a corpus of 24 READMEs, parse plus HTML is about 2.4–3.5× faster than markdown-it (3.5× on Bun, 2.4× on Node).
+**Performance.** `bun run bench` (Bun) and `bun run bench:node` (Node) run mitata against `Bun.markdown`, markdown-it, marked and micromark. Results are in `BENCHMARKS.md`. End to end on a corpus of 24 READMEs, parse plus HTML is about 4× faster than markdown-it (4.2× on Bun, 3.7× on Node).
 
 ## Development
 
