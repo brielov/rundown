@@ -147,3 +147,9 @@ test("GFM can be disabled", () => {
   expect(html).not.toContain('href="http://www.x.com"');
   expect(html).not.toContain("footnote");
 });
+
+test("no email literals without GFM, even when the @ comes from an escape or entity", () => {
+  for (const src of ["a@b.com", "a\\@b.com", "a&#64;b.com"]) {
+    expect(toHtml(parse(src, { gfm: false }).tree)).toBe("<p>a@b.com</p>\n");
+  }
+});

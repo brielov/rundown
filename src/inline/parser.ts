@@ -319,8 +319,14 @@ export class InlineParser {
         pos++;
         continue;
       }
-      let r = -1;
       const ext = this.extMask[c]!;
+      if (c === 64 && ext === 0) {
+        // `@` only marks the leaf (see T_AT); no dispatch.
+        this.sawAt = true;
+        pos++;
+        continue;
+      }
+      let r = -1;
       if ((ext & 1) !== 0) r = this.runExtensions(this.extBefore[c]!, textStart, pos);
       if (r < 0)
         switch (trig[c]) {
@@ -1222,7 +1228,7 @@ export class InlineParser {
       this.pendRaw = -1;
     }
     let split = false;
-    if (this.sawAt && !this.pendInLink && v.indexOf("@") >= 0) {
+    if (this.autolinks && this.sawAt && !this.pendInLink && v.indexOf("@") >= 0) {
       const found = this.emails;
       found.length = 0;
       findEmails(v, found);
