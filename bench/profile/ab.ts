@@ -4,7 +4,7 @@
 // both: compare those with `bench/profile/run.ts` in separate processes instead.
 // Both sides load the same way (dynamic import of TypeScript), so this also runs unbundled on
 // Node 24, which strips types: `node bench/profile/ab.ts <dir> render`.
-// Usage: bun bench/profile/ab.ts <snapshot-src-dir> parse|render|render-flat|e2e|e2e-flat [rounds]
+// Usage: bun bench/profile/ab.ts <snapshot-src-dir> parse|render|render-flat|elements|text|e2e|e2e-flat [rounds]
 import { readdirSync, readFileSync } from "node:fs";
 
 type Lib = typeof import("../../src/index.ts");
@@ -26,6 +26,8 @@ function runner(lib: Lib): () => number {
   if (mode === "parse")
     return () => docs.reduce((n, d) => n + lib.parse(d).tree.children.length, 0);
   if (mode === "render") return () => trees.reduce((n, t) => n + lib.toHtml(t).length, 0);
+  if (mode === "elements") return () => trees.reduce((n, t) => n + lib.toElements(t).length, 0);
+  if (mode === "text") return () => trees.reduce((n, t) => n + lib.toText(t).length, 0);
   // `charCodeAt` forces the output rope flat, as any consumer of the HTML would.
   if (mode === "render-flat")
     return () =>

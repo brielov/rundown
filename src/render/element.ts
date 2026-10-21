@@ -19,6 +19,17 @@ export type ElementChild = Element | string;
 export type ElementOutput = ElementChild | ElementChild[];
 
 function flatten(children: ElementOutput[]): ElementChild[] {
+  // Usually nothing to splice: the walker's array (fresh per node) is used as is. Empty
+  // input gets a new array (the walker passes leaves a shared, frozen one).
+  if (children.length === 0) return [];
+  let nested = false;
+  for (let i = 0; i < children.length; i++) {
+    if (Array.isArray(children[i])) {
+      nested = true;
+      break;
+    }
+  }
+  if (!nested) return children as ElementChild[];
   const out: ElementChild[] = [];
   for (const c of children) {
     if (Array.isArray(c)) for (const x of c) out.push(x); // no spread: may be huge

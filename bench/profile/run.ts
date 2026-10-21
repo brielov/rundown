@@ -3,7 +3,13 @@
 // steady-state work.
 import { readdirSync, readFileSync } from "node:fs";
 
-import { parse, toHtml } from "../../src/index.ts";
+// `LIB` (env) points at another src/ tree, for process-level A/B (bench/profile/abp.ts).
+const lib: typeof import("../../src/index.ts") = await import(
+  process.env.LIB
+    ? `${process.env.LIB}/index.ts`
+    : new URL("../../src/index.ts", import.meta.url).href
+);
+const { parse, toHtml } = lib;
 
 const mode = process.argv[2] ?? "e2e";
 const seconds = Number(process.argv[3] ?? 5);

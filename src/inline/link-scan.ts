@@ -78,7 +78,11 @@ export function scanLinkDestination(s: string, i: number, end: number): number {
   let depth = 0;
   while (p < end) {
     const c = s.charCodeAt(p);
-    if (c === 92 && p + 1 < end && isAsciiPunct(s.charCodeAt(p + 1))) {
+    if (c > 41 && c !== 92 && c !== 127) {
+      // Ordinary: everything the branches below handle is <= 41 (controls, space, `&()`, NUL),
+      // `\\` or DEL.
+      p++;
+    } else if (c === 92 && p + 1 < end && isAsciiPunct(s.charCodeAt(p + 1))) {
       plain = false;
       p += 2;
     } else if (c === 40) {

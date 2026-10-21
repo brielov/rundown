@@ -5,26 +5,39 @@ const HTML_SPECIAL = /[&<>"]/;
 /**
  * Escapes `&`, `<`, `>` and `"`. Returns the input unchanged when nothing needs escaping.
  *
- * Every scan is a native regex: text values reach here as sliced, cons and flat strings, and
- * a `charCodeAt` loop over that mix runs 4x slower on V8 (megamorphic). The first scan is
- * `exec` (null when clean, the common case), which has the lowest per-call cost on V8 (18%
- * more calls/s than `search`) and ties on JavaScriptCore; later ones are `search` on the rest.
+ * The first scan is native (`exec`; null when clean, the common case): text values reach
+ * here as sliced, cons and flat strings, and a `charCodeAt` loop over that mix runs 4x slower
+ * on V8 (megamorphic); `exec` also has the lowest per-call cost there. After a hit, the next
+ * special is looked for inline over a few chars first (dense text like code would otherwise
+ * pay a regex call per char), then natively.
  */
 export function escapeHtml(s: string): string {
   const m = HTML_SPECIAL.exec(s);
   if (m === null) return s;
-  let i = m.index;
+  const len = s.length;
   let out = "";
   let last = 0;
-  while (i >= 0) {
-    const at = last + i;
+  let at = m.index;
+  while (at >= 0) {
+    if (at > last) out += s.slice(last, at);
     const c = s.charCodeAt(at);
-    out +=
-      s.slice(last, at) + (c === 38 ? "&amp;" : c === 60 ? "&lt;" : c === 62 ? "&gt;" : "&quot;");
+    out += c === 38 ? "&amp;" : c === 60 ? "&lt;" : c === 62 ? "&gt;" : "&quot;";
     last = at + 1;
-    i = s.slice(last).search(HTML_SPECIAL);
+    const stop = last + 4 < len ? last + 4 : len;
+    let i = last;
+    while (i < stop) {
+      const d = s.charCodeAt(i);
+      if (d === 38 || d === 60 || d === 62 || d === 34) break;
+      i++;
+    }
+    if (i < stop) at = i;
+    else if (stop === len) at = -1;
+    else {
+      const j = s.slice(stop).search(HTML_SPECIAL);
+      at = j < 0 ? -1 : stop + j;
+    }
   }
-  return out + s.slice(last);
+  return last < len ? out + s.slice(last) : out;
 }
 
 // houdini's HREF_SAFE: alphanumerics and -_.+!*(),%#@?=;:/$~ pass through; & and ' are
