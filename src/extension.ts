@@ -17,8 +17,13 @@ export type BuiltinInline =
 
 /** What an inline extension's `tokenize` sees. Valid only during the call. */
 export interface InlineContext {
-  /** The leaf block's text (line endings are `\n`). */
+  /**
+   * Text containing the leaf block's content at `[start, end)` (line endings are `\n`). It
+   * may extend beyond the leaf (it can be the whole document): don't read outside that range.
+   */
   readonly text: string;
+  /** Start of the leaf's text in `text` (nothing before it belongs to the leaf). */
+  readonly start: number;
   /** End (exclusive) of the parseable text. */
   readonly end: number;
   /** Start of pending plain text before the trigger; `add` may claim from here. */

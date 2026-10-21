@@ -126,6 +126,12 @@ describe("extended autolinks", () => {
     expect(slice(src, l)).toBe("x@y.zz");
   });
 
+  test("emails whose @ comes from an entity, escape or footnote fallback", () => {
+    for (const src of ["a&#64;b.com", "a\\@b.com", "[^a@b.com]"]) {
+      expect(toHtml(tree(src))).toContain('<a href="mailto:a@b.com">a@b.com</a>');
+    }
+  });
+
   test("not inside link text", () => {
     const html = toHtml(tree("[www.a.com](/u) [x@y.zz](/v)"));
     expect(html).toBe('<p><a href="/u">www.a.com</a> <a href="/v">x@y.zz</a></p>\n');

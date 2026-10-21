@@ -19,6 +19,9 @@ export const PATHOLOGICAL: Record<string, (n: number) => string> = {
   "many <": (n) => "<".repeat(n),
   "many <a": (n) => "<a ".repeat(n),
   "unclosed html comments": (n) => "<!--".repeat(n),
+  // One per paragraph: each leaf's search for a closer must stop at the leaf.
+  "unclosed html constructs per paragraph": (n) =>
+    "x <!-- a\n\nx <![CDATA[ b\n\nx <? c\n\nx <!D d\n\n".repeat(Math.max(1, n >> 2)),
   "nested block quotes": (n) => `${"> ".repeat(n)}a\n`,
   "deeply nested lists": (n) => {
     let s = "";

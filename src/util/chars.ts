@@ -78,11 +78,14 @@ export function codePointAt(s: string, i: number): number {
   return c;
 }
 
-/** Code point ending just before `i` (i.e. the previous character), or -1 at the start. */
-export function codePointBefore(s: string, i: number): number {
-  if (i <= 0) return -1;
+/**
+ * Code point ending just before `i` (i.e. the previous character), or -1 at `lo` (the start
+ * of the text; a surrogate pair never straddles it).
+ */
+export function codePointBefore(s: string, i: number, lo = 0): number {
+  if (i <= lo) return -1;
   const d = s.charCodeAt(i - 1);
-  if (d >= 0xdc00 && d <= 0xdfff && i >= 2) {
+  if (d >= 0xdc00 && d <= 0xdfff && i - 2 >= lo) {
     const c = s.charCodeAt(i - 2);
     if (c >= 0xd800 && c <= 0xdbff) return ((c - 0xd800) << 10) + (d - 0xdc00) + 0x10000;
   }

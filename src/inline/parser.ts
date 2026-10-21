@@ -73,6 +73,8 @@ const T_CLOSE_BRACKET = 8;
 const T_BANG = 9;
 const T_DOT = 10;
 const T_COLON = 11;
+/** `@`: only noted, so GFM email literals are searched for only in leaves that have one. */
+const T_AT = 12;
 /** A character only extensions trigger on. */
 const T_EXT = 64;
 
@@ -151,6 +153,14 @@ export class InlineParser {
   private t = "";
   private end = 0;
   private from = 0;
+  /**
+   * Start of the leaf's text in `t`. A leaf that is a verbatim slice of the source is parsed
+   * in place (`t` is the source, positions are source offsets, `shift` is the slice start):
+   * scanning a flat string is about 1.5x faster on V8 than scanning a sliced one.
+   */
+  private lo = 0;
+  private shift = 0;
+  private windowed = false;
   private leaf: LeafText | null = null;
 
   // Items (struct of arrays); `n` in use; head/tail of the top-level list.
@@ -191,6 +201,8 @@ export class InlineParser {
   // Anti-quadratic memos, reset per leaf.
   private backticks: number[] = [];
   private scannedBackticks = false;
+  /** The leaf contains `@` (set by the scan; gates the email search). */
+  private sawAt = false;
   private skipComment = false;
   private skipPI = false;
   private skipDecl = false;
@@ -221,6 +233,7 @@ export class InlineParser {
       // `www.` is matched at its `.`, `http://` at its `:` (letters never leave the hot loop).
       trig[46] = T_DOT;
       trig[58] = T_COLON;
+      trig[64] = T_AT;
     }
     // `:` also starts text directives (always on).
     trig[58] = T_COLON;
@@ -257,7 +270,10 @@ export class InlineParser {
         return p.lastBracket >= 0;
       },
       sourceOffset: (offset) => p.src(offset),
-      parseInline: (start, end) => p.parseLabel(p.leaf!, start, end),
+      get start() {
+        return p.lo;
+      },
+      parseInline: (start, end) => p.parseIn(start, end),
       add(node, start, end) {
         if (start < p.extTextStart) start = p.extTextStart;
         p.flushText(p.extTextStart, start);
@@ -292,7 +308,17 @@ export class InlineParser {
    * directive labels are parsed as they are (`trim = false`).
    */
   parse(leaf: LeafText, from: number, limit = leaf.text.length, trim = true): Inline[] {
-    const t = leaf.text;
+    let t = leaf.text;
+    let shift = 0;
+    this.windowed = leaf.base >= 0;
+    if (this.windowed) {
+      t = this.source;
+      shift = leaf.base;
+      from += shift;
+      limit += shift;
+    }
+    this.lo = shift;
+    this.shift = shift;
     let end = limit;
     if (trim) while (end > from && isSpaceChar(t.charCodeAt(end - 1))) end--;
     if (end <= from) return [];
@@ -306,8 +332,12 @@ export class InlineParser {
     this.lastDelim = -1;
     this.nb = 0;
     this.lastBracket = -1;
-    this.scannedBackticks = false;
-    this.backticks.length = 0;
+    this.sawAt = false;
+    if (this.scannedBackticks || this.backticks.length > 0) {
+      // Fresh memo only when the last leaf used it (truncating makes V8 regrow it).
+      this.scannedBackticks = false;
+      this.backticks = [];
+    }
     this.skipComment = this.skipPI = this.skipDecl = this.skipCdata = false;
 
     const trig = this.trig;
@@ -359,6 +389,10 @@ export class InlineParser {
           case T_COLON:
             r = this.handleColon(textStart, pos);
             break;
+          case T_AT:
+            this.sawAt = true;
+            r = ~(pos + 1);
+            break;
           default:
             r = ~(pos + 1);
         }
@@ -384,6 +418,8 @@ export class InlineParser {
   // Items
 
   private addItem(kind: number, s: number, e: number, val: unknown): number {
+    // Literals (escapes, entities, footnote fallbacks) can decode to `@` the scan never saw.
+    if (kind === I_LIT && (val as string).indexOf("@") >= 0) this.sawAt = true;
     const i = this.n++;
     this.kind[i] = kind;
     this.is[i] = s;
@@ -413,7 +449,7 @@ export class InlineParser {
   }
 
   private src(offset: number): number {
-    return this.leaf!.toSource(offset);
+    return this.windowed ? offset : this.leaf!.toSource(offset);
   }
 
   /** Length of the line ending at source offset `at`. */
@@ -448,9 +484,10 @@ export class InlineParser {
       trimmed--;
     }
     this.flushText(textStart, trimmed);
-    const hard = pos >= 2 && t.charCodeAt(pos - 1) === 32 && t.charCodeAt(pos - 2) === 32;
+    const lo = this.lo;
+    const hard = pos - 2 >= lo && t.charCodeAt(pos - 1) === 32 && t.charCodeAt(pos - 2) === 32;
     let start = pos;
-    if (hard) while (start > 0 && t.charCodeAt(start - 1) === 32) start--;
+    if (hard) while (start > lo && t.charCodeAt(start - 1) === 32) start--;
     const at = this.src(pos);
     this.addItem(I_NODE, pos, pos + 1, lineBreak(this.src(start), at + this.eolLength(at), hard));
     return this.skipLineStart(pos + 1);
@@ -581,21 +618,21 @@ export class InlineParser {
     if (pos + 1 >= end) return -1;
     const c = t.charCodeAt(pos + 1);
     if (c === 33) {
-      if (t.startsWith("--", pos + 2)) {
+      if (pos + 4 <= end && t.startsWith("--", pos + 2)) {
         if (t.charCodeAt(pos + 4) === 62 && pos + 5 <= end) return pos + 5; // <!-->
         if (t.startsWith("->", pos + 4) && pos + 6 <= end) return pos + 6; // <!--->
         if (this.skipComment) return -1;
-        const close = t.indexOf("-->", pos + 4);
-        if (close < 0 || close + 3 > end) {
+        const close = indexIn(t, "-->", pos + 4, end);
+        if (close < 0) {
           this.skipComment = true;
           return -1;
         }
         return close + 3;
       }
-      if (t.startsWith("[CDATA[", pos + 2)) {
+      if (pos + 9 <= end && t.startsWith("[CDATA[", pos + 2)) {
         if (this.skipCdata) return -1;
-        const close = t.indexOf("]]>", pos + 9);
-        if (close < 0 || close + 3 > end) {
+        const close = indexIn(t, "]]>", pos + 9, end);
+        if (close < 0) {
           this.skipCdata = true;
           return -1;
         }
@@ -610,8 +647,8 @@ export class InlineParser {
       }
       if (p === pos + 2 || p >= end || !isSpaceChar(t.charCodeAt(p))) return -1;
       if (this.skipDecl) return -1;
-      const close = t.indexOf(">", p);
-      if (close < 0 || close >= end) {
+      const close = indexIn(t, ">", p, end);
+      if (close < 0) {
         this.skipDecl = true;
         return -1;
       }
@@ -619,8 +656,8 @@ export class InlineParser {
     }
     if (c === 63) {
       if (this.skipPI) return -1;
-      const close = t.indexOf("?>", pos + 2);
-      if (close < 0 || close + 2 > end) {
+      const close = indexIn(t, "?>", pos + 2, end);
+      if (close < 0) {
         this.skipPI = true;
         return -1;
       }
@@ -636,7 +673,7 @@ export class InlineParser {
     let p = pos;
     while (p < end && t.charCodeAt(p) === c) p++;
     const count = p - pos;
-    const before = pos === 0 ? 10 : codePointBefore(t, pos);
+    const before = pos === this.lo ? 10 : codePointBefore(t, pos, this.lo);
     const after = p >= end ? 10 : codePointAt(t, p);
     const beforeWs = isUnicodeWhitespace(before);
     const afterWs = isUnicodeWhitespace(after);
@@ -715,7 +752,7 @@ export class InlineParser {
     const t = this.t;
     const end = this.end;
     if (pos > this.from) {
-      const prev = codePointBefore(t, pos);
+      const prev = codePointBefore(t, pos, this.lo);
       if (prev === 58) {
         // Not after a colon, unless that colon was escaped (`\\:`).
         const last = this.tail;
@@ -760,7 +797,7 @@ export class InlineParser {
       }
     }
     this.flushText(textStart, pos);
-    const label = labelStart >= 0 ? this.parseLabel(this.leaf!, labelStart, labelEnd) : [];
+    const label = labelStart >= 0 ? this.parseIn(labelStart, labelEnd) : [];
     const node = textDirective(
       this.src(pos),
       this.src(p),
@@ -771,6 +808,11 @@ export class InlineParser {
     if (pairs !== null) recordRanges(this.record!, node, pairs, ranges!, (o) => this.src(o));
     this.addItem(I_NODE, pos, p, node);
     return p;
+  }
+
+  /** `parseLabel` on the current leaf, for `t` positions. */
+  private parseIn(start: number, end: number): Inline[] {
+    return this.parseLabel(this.leaf!, start - this.shift, end - this.shift);
   }
 
   /** Inline content of a directive label `leaf.text[start, end)`, with a child parser. */
@@ -853,6 +895,7 @@ export class InlineParser {
   /** cmark's process_emphasis over the delimiters with position > `stackBottom`. */
   private processEmphasis(stackBottom: number): void {
     // openers_bottom[len % 3][char]: openers at or below these positions can't match.
+    if (this.lastDelim < 0) return;
     const bottom = this.openersBottom;
     bottom.fill(stackBottom);
     let closer = -1;
@@ -1196,7 +1239,7 @@ export class InlineParser {
       this.pendRaw = -1;
     }
     let split = false;
-    if (this.autolinks && !this.pendInLink && v.indexOf("@") >= 0) {
+    if (this.sawAt && !this.pendInLink && v.indexOf("@") >= 0) {
       const found = this.emails;
       found.length = 0;
       findEmails(v, found);
@@ -1331,6 +1374,19 @@ export class InlineParser {
     }
     return result;
   }
+}
+
+/**
+ * `t.indexOf(needle, from)` for a match ending by `end`, scanning no further: `t` can be the
+ * whole document, and an unbounded miss per leaf would be quadratic.
+ */
+function indexIn(t: string, needle: string, from: number, end: number): number {
+  const first = needle.charCodeAt(0);
+  const last = end - needle.length;
+  for (let i = from; i <= last; i++) {
+    if (t.charCodeAt(i) === first && t.startsWith(needle, i)) return i;
+  }
+  return -1;
 }
 
 /** cmark_isspace: space, tab, LF, VT, FF, CR. */
