@@ -70,13 +70,13 @@ export class BlockParser {
   private readonly blockExt: (BlockExtension[] | undefined)[] = [];
   private readonly line: BlockLine;
   /** Footnote definitions in document order. */
-  readonly footnotes: BlockState[] = [];
-  readonly root: BlockState;
+  footnotes: BlockState[] = [];
+  root: BlockState;
   current: BlockState;
   /** Link reference definitions (first wins). */
   readonly definitions = new Map<string, Definition>();
   /** Definition groups whose paragraph was removed, keyed by parent. */
-  readonly definitionGroups = new Map<BlockState, DefinitionGroup[]>();
+  definitionGroups = new Map<BlockState, DefinitionGroup[]>();
 
   // Per-line state (cmark's parser fields), as absolute source offsets.
   lineNumber = 0;
@@ -116,6 +116,16 @@ export class BlockParser {
     this.root = new BlockState(K_DOCUMENT, null, 0, 0);
     this.root.end = s.length;
     this.current = this.root;
+  }
+
+  /** Drops references to this parse's block states once the tree is built (see `release`). */
+  release(): void {
+    const none = null as unknown as BlockState;
+    this.root = none;
+    this.current = none;
+    this.lastMatched = null;
+    this.footnotes = [];
+    this.definitionGroups = new Map();
   }
 
   /** Runs the block pass over the whole source and closes every block. */

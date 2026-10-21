@@ -811,6 +811,14 @@ export class InlineParser {
     return p;
   }
 
+  /** Drops references to this parse's values (see `release` in block/build.ts). */
+  release(): void {
+    const val = this.val;
+    for (let i = 0; i < val.length; i++) val[i] = undefined;
+    this.leaf = null;
+    this.sub?.release();
+  }
+
   /** `parseLabel` on the current leaf, for `t` positions. */
   parseIn(start: number, end: number): Inline[] {
     return this.parseLabel(this.leaf!, start - this.shift, end - this.shift);

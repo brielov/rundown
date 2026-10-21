@@ -345,6 +345,7 @@ class TreeBuilder {
           slotArray[slotIndex] = node;
           this.recordBlock(node, slotArray, slotIndex, b.extState);
         }
+        release(b);
         continue;
       }
       indices[top] = i + 1;
@@ -456,10 +457,35 @@ class TreeBuilder {
         }
       }
     }
+    release(p.root);
+    this.inline.release();
     return this.tree;
   }
 }
 
+const NO_STATES: BlockState[] = [];
+
+/**
+ * Drops a finished container's references to its block states and their content. A parse
+ * that spans scavenges can get its states promoted to the old generation; dead old objects
+ * are scavenge roots until the next full GC, so their references would keep the rest of the
+ * document's young objects alive (and promote them in turn).
+ */
+function release(b: BlockState): void {
+  const kids = b.children;
+  for (let i = 0; i < kids.length; i++) {
+    const c = kids[i]!;
+    c.lines = null;
+    c.leaf = null;
+    c.definitions = null;
+    c.node = null;
+    c.parent = null;
+  }
+  b.children = NO_STATES;
+}
+
 export function buildTree(p: BlockParser, config: BuildConfig): Root {
-  return new TreeBuilder(p, config).build();
+  const tree = new TreeBuilder(p, config).build();
+  p.release();
+  return tree;
 }
