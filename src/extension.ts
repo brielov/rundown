@@ -26,6 +26,12 @@ export interface InlineContext {
   readonly start: number;
   /** End (exclusive) of the parseable text. */
   readonly end: number;
+  /**
+   * Index of `needle` in `text` at or after `from`, ending by `end`, or -1. Use it rather
+   * than `text.indexOf`: `text` can be the whole document, and an unbounded search per
+   * trigger would make parsing quadratic.
+   */
+  find(needle: string, from: number): number;
   /** Start of pending plain text before the trigger; `add` may claim from here. */
   readonly textStart: number;
   /** Whether an unclosed `[` / `![` is open (inside link text). */

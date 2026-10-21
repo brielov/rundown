@@ -30,8 +30,8 @@ const mark: InlineExtension = {
   triggers: "=",
   tokenize(ctx, pos) {
     if (ctx.text.charCodeAt(pos + 1) !== 61) return -1;
-    const close = ctx.text.indexOf("==", pos + 2);
-    if (close < 0 || close >= ctx.end) return -1;
+    const close = ctx.find("==", pos + 2);
+    if (close < 0) return -1;
     const node = {
       type: "mark",
       start: ctx.sourceOffset(pos),

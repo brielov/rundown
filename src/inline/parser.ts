@@ -1431,6 +1431,9 @@ class Context implements InlineContext {
   sourceOffset(offset: number): number {
     return this.p.src(offset);
   }
+  find(needle: string, from: number): number {
+    return indexIn(this.p.t, needle, from, this.p.end);
+  }
   parseInline(start: number, end: number): Inline[] {
     return this.p.parseIn(start, end);
   }

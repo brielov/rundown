@@ -29,8 +29,8 @@ const mark: InlineExtension = {
   tokenize(ctx, pos) {
     const t = ctx.text;
     if (t.charCodeAt(pos + 1) !== 61) return -1;
-    const close = t.indexOf("==", pos + 2);
-    if (close < 0 || close >= ctx.end || close === pos + 2) return -1;
+    const close = ctx.find("==", pos + 2);
+    if (close < 0 || close === pos + 2) return -1;
     const node: Mark = {
       type: "mark",
       start: ctx.sourceOffset(pos),
@@ -139,6 +139,37 @@ describe("inline extensions", () => {
     expect(toHtml(createParser({ inline: [boom] }).parse("100% sure").tree)).toBe(
       "<p>100% sure</p>\n",
     );
+  });
+
+  test("ctx.text[ctx.start, ctx.end) is the leaf's text; ctx.find stays inside it", () => {
+    const seen: string[] = [];
+    const probe: InlineExtension = {
+      name: "probe",
+      triggers: "%",
+      tokenize(ctx, pos) {
+        seen.push(ctx.text.slice(ctx.start, ctx.end), String(ctx.find("%", pos + 1)));
+        return -1;
+      },
+    };
+    const md = createParser({ inline: [probe] });
+    // Verbatim leaves are parsed in place, so positions are source offsets: a paragraph, a
+    // list item's paragraph, a quote with a lazy line. Prefixed lines are joined instead.
+    const src = "a % b\n\n- c %\n\n> d %\ne %\n\n> f %\n> g %";
+    md.parse(src);
+    expect(seen).toEqual([
+      "a % b",
+      "-1",
+      "c %",
+      "-1",
+      "d %\ne %",
+      String(src.indexOf("e %") + 2),
+      "d %\ne %",
+      "-1",
+      "f %\ng %",
+      String("f %\ng ".length),
+      "f %\ng %",
+      "-1",
+    ]);
   });
 });
 

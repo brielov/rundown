@@ -205,8 +205,8 @@ const mark: InlineExtension = {
   triggers: "=",
   tokenize(ctx, pos) {
     if (ctx.text.charCodeAt(pos + 1) !== 61) return -1; // "=="
-    const close = ctx.text.indexOf("==", pos + 2);
-    if (close < 0 || close >= ctx.end) return -1;
+    const close = ctx.find("==", pos + 2); // bounded by the leaf; -1 if absent
+    if (close < 0) return -1;
     ctx.add(
       { type: "mark", start: ctx.sourceOffset(pos), end: ctx.sourceOffset(close + 2), children: ctx.parseInline(pos + 2, close) },
       pos,
@@ -226,6 +226,7 @@ toHtml(md.parse("==hi==").tree, { extensions: [mark] }); // "<p><mark>hi</mark><
 - On a character a built-in also uses, the built-in goes first. Set `before: "link"` (or another built-in name) to go first instead.
 
 **What `tokenize` can do through `ctx`:**
+- read the leaf's text, `ctx.text[ctx.start, ctx.end)`. `ctx.text` can be the whole document (verbatim leaves are parsed in place), so stay within that range, and search with `ctx.find`, which stops at `ctx.end`;
 - claim pending text before the trigger, back to `ctx.textStart`;
 - check `ctx.inBracket` to see whether it's inside link text.
 
