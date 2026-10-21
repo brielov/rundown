@@ -1,4 +1,4 @@
-// Profiling driver: `bun --cpu-prof bench/profile/run.ts parse|render|render-flat|e2e [seconds]`, or the
+// Profiling driver: `bun --cpu-prof bench/profile/run.ts parse|render|render-flat|e2e|e2e-flat [seconds]`, or the
 // Node bundle (`bun run profile:node`). Loops over the corpus so the profile is dominated by
 // steady-state work.
 import { readdirSync, readFileSync } from "node:fs";
@@ -22,6 +22,9 @@ while (performance.now() - t0 < seconds * 1000) {
     else if (mode === "render-flat") {
       // `charCodeAt` forces the output rope flat, as any consumer of the HTML would.
       const s = toHtml(trees[i]!);
+      sink += s.charCodeAt(s.length >> 1);
+    } else if (mode === "e2e-flat") {
+      const s = toHtml(parse(docs[i]!).tree);
       sink += s.charCodeAt(s.length >> 1);
     } else sink += toHtml(parse(docs[i]!).tree).length;
     bytes += docs[i]!.length;
