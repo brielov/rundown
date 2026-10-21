@@ -1,25 +1,44 @@
-# markdown-parser
+# rundown
 
-A fast, extensible Markdown parser in TypeScript:
-
-- **GitHub Flavored Markdown**: all of CommonMark and GFM, with 100% of cmark-gfm's `spec.txt` and `extensions.txt` passing. That covers tables, task lists, strikethrough, extended autolinks, the tagfilter and footnotes.
-- **GitHub alerts** (`> [!NOTE]`) and opt-in **emoji shortcodes** (`:smile:`).
-- **Generic directives**: `:text[label]{attrs}`, `::leaf[label]{attrs}` and `:::container` … `:::`, following micromark-extension-directive. There's also a post-parse **directive registry** with typed attribute schemas.
-- **Our own AST**: a typed, discriminated union with UTF-16 `start`/`end` offsets on every node. Line and column are computed lazily.
-- **`render<T>`**: renders to any output type through callbacks. `toHtml`, `toText` and `toElements` are all built on it.
-- **Extension API** for new inline and block syntax. User code runs only at the trigger characters an extension registers.
-- **No runtime dependencies.** It runs in Bun, Node 20+ and browsers.
+A fast, extensible Markdown parser for TypeScript. It speaks all of CommonMark and GitHub Flavored Markdown, plus GitHub alerts, emoji shortcodes and generic directives, and gives you a typed AST with exact source positions.
 
 ```ts
-import { parse, toHtml } from "markdown-parser";
+import { parse, toHtml } from "rundown";
 
-const { tree, diagnostics } = parse("# Hello *world*");
+const { tree } = parse("# Hello *world*");
 toHtml(tree); // "<h1>Hello <em>world</em></h1>\n"
 ```
 
-`parse` never throws. Problems found by the directive registry come back as `diagnostics`.
+## Highlights
 
-## Options
+- **Spec-complete.** 672/672 of cmark-gfm's `spec.txt` and 30/30 of `extensions.txt`: tables, task lists, strikethrough, extended autolinks, the tagfilter and footnotes.
+- **Fast.** End to end, about 4× faster than markdown-it and 3–6× faster than marked, on both Bun and Node. Linear time is tested on 36 pathological input shapes (see [Performance](#performance)).
+- **Its own AST.** A discriminated union with one shape per node type and UTF-16 `start`/`end` offsets on every node. Lines and columns are computed lazily.
+- **Render to anything.** `render<T>` walks the tree with your callbacks; `toHtml`, `toText` and `toElements` (framework-agnostic `{ tag, props, children }`, handy for React) are built on it.
+- **Directives.** `:text[label]{attrs}`, `::leaf[label]{attrs}` and `:::container` blocks, following micromark-extension-directive, with a registry that validates and coerces attributes and reports diagnostics.
+- **GitHub alerts** (`> [!NOTE]`) and opt-in **emoji shortcodes** (`:tada:`).
+- **Extensible.** Add inline and block syntax; your code only runs at the trigger characters you register.
+- **Robust.** `parse` never throws, deep nesting can't overflow the stack, and a seeded fuzzer checks AST invariants and timing.
+- **Zero runtime dependencies.** Runs in Bun, Node 20+ and browsers.
+
+## Getting it
+
+rundown isn't published to npm. Clone the repository and either:
+
+- import `src/index.ts` directly from a Bun or TypeScript project, or
+- run `bun run build` to get `dist/` (ESM plus `.d.ts` files) and copy or link it into your project.
+
+The emoji table is a separate entry point, `src/emoji/index.ts` (`dist/emoji/`), so it's only bundled when you import it. The examples below import from `"rundown"`; adjust the specifier to wherever you put it.
+
+## Usage
+
+`parse` never throws. Problems found by the directive registry come back as `diagnostics`:
+
+```ts
+const { tree, diagnostics } = parse(src);
+```
+
+### Options
 
 ```ts
 parse(src, {
@@ -37,24 +56,24 @@ const md = createParser({ gfm: true });
 md.parse(src);
 ```
 
-### Emoji
+#### Emoji
 
 The shortcode table is a separate entry point, so it's only bundled when you import it:
 
 ```ts
-import { gemoji } from "markdown-parser/emoji";
+import { gemoji } from "rundown/emoji";
 parse(":tada: done", { emoji: gemoji }); // emoji node, value "🎉"
 ```
 
 Without the option, `:tada:` stays literal text. `:name:` is never a directive.
 
-### Text directive starts
+#### Text directive starts
 
 By default, a text directive can't start right after a letter or digit, so `10:30` and `status:error` stay text. `textDirectives: "reference"` follows micromark exactly, where only a preceding `:` blocks a directive.
 
-## Rendering
+### Rendering
 
-### HTML
+#### HTML
 
 ```ts
 toHtml(tree, {
@@ -79,10 +98,10 @@ Default directive markup:
 
 Raw HTML is passed through, minus the tagfilter. URLs aren't sanitized, because that's what the spec expects. If your input isn't trusted, sanitize the output.
 
-### `render<T>`: any output type
+#### `render<T>`: any output type
 
 ```ts
-import { render } from "markdown-parser";
+import { render } from "rundown";
 
 const out = render<string>(tree, {
   text: (value) => value,
@@ -110,7 +129,7 @@ const out = render<string>(tree, {
 
 `createStringRenderer(overrides)` gives a `Renderer<string>` whose defaults concatenate. `toText(tree)` renders plain text.
 
-### Element trees and React
+#### Element trees and React
 
 `toElements(tree)` returns a framework-agnostic tree of `{ tag, props, children }` elements:
 - props use HTML attribute names, such as `class`;
@@ -120,7 +139,7 @@ With React:
 
 ```tsx
 import { createElement, type ReactNode } from "react";
-import { parse, toElements, type ElementChild } from "markdown-parser";
+import { parse, toElements, type ElementChild } from "rundown";
 
 function toReact(el: ElementChild, key?: number): ReactNode {
   if (typeof el === "string") return el;
@@ -137,7 +156,7 @@ export function Markdown({ source }: { source: string }) {
 
 For full control, use `render<ReactNode>` directly.
 
-## Directives
+### Directives
 
 ```markdown
 :abbr[HTML]{title="HyperText Markup Language"}
@@ -151,10 +170,10 @@ Content is **markdown**. Nest with longer fences on the outer one.
 
 `> [!NOTE]` alerts and `:::note` are the same node type, `containerDirective`. The `source` field, `"alert"` or `"directive"`, tells them apart.
 
-### Registry
+#### Registry
 
 ```ts
-import { createParser, defineDirective, oneOf, string, integer, withDefault, toHtml } from "markdown-parser";
+import { createParser, defineDirective, oneOf, string, integer, withDefault, toHtml } from "rundown";
 
 const chart = defineDirective({
   kind: "leaf", // "text" | "leaf" | "container", or an array of them
@@ -193,12 +212,12 @@ const html = toHtml(tree, {
 
 If nothing is registered and `unknownDirectives` is `"keep"`, the registry costs nothing.
 
-## Extensions
+### Extensions
 
-### Inline
+#### Inline
 
 ```ts
-import { createParser, toHtml, type InlineExtension } from "markdown-parser";
+import { createParser, toHtml, type InlineExtension } from "rundown";
 
 const mark: InlineExtension = {
   name: "mark",
@@ -232,10 +251,10 @@ toHtml(md.parse("==hi==").tree, { extensions: [mark] }); // "<p><mark>hi</mark><
 
 Emoji shortcodes are built on this interface.
 
-### Block
+#### Block
 
 ```ts
-import type { BlockExtension } from "markdown-parser";
+import type { BlockExtension } from "rundown";
 
 const math: BlockExtension<true> = {
   name: "math",
@@ -262,10 +281,10 @@ const math: BlockExtension<true> = {
 - A container can consume a line prefix in `continue`, through `line.advance(columns)`. With `lazy: false`, lazy lines don't continue paragraphs inside it.
 - Leaf and container directives are built on this interface.
 
-### Typing new node types
+#### Typing new node types
 
 ```ts
-declare module "markdown-parser" {
+declare module "rundown" {
   interface InlineNodeMap { mark: { type: "mark"; start: number; end: number; children: Inline[] } }
   interface BlockNodeMap { math: { type: "math"; start: number; end: number; value: string } }
 }
@@ -273,7 +292,7 @@ declare module "markdown-parser" {
 
 Augmentations are global to the program. Once declared, `Inline` and `Block` include the new types everywhere, and render callbacks can be keyed by them.
 
-## The AST
+### The AST
 
 ```ts
 type Block =
@@ -292,25 +311,73 @@ type Inline =
 
 See `src/ast.ts` for the full types and `DECISIONS.md` for every design and conformance decision.
 
-## Conformance and performance
+## Conformance
 
-**Conformance.** `bun run scoreboard` prints pass rates per spec section, and `SCOREBOARD.md` keeps the latest:
-- cmark-gfm's `spec.txt`: 672 / 672;
-- `extensions.txt`: 30 / 30;
-- our own `spec/alerts.md`, `spec/emoji.md` and `spec/directives.md`, which includes micromark-extension-directive's fixtures, ported. All 300 pass.
+`bun run scoreboard` prints pass rates per spec section; `SCOREBOARD.md` keeps the latest.
 
-**Performance.** `bun run bench` (Bun) and `bun run bench:node` (Node) run mitata against `Bun.markdown`, markdown-it, marked and micromark. Results are in `BENCHMARKS.md`. End to end on a corpus of 24 READMEs, parse plus HTML is about 4× faster than markdown-it (4.2× on Bun, 3.7× on Node).
+| Suite | Passing |
+|---|---:|
+| cmark-gfm `spec.txt` (GFM 0.29) | 672 / 672 |
+| cmark-gfm `extensions.txt` | 30 / 30 |
+| `spec/alerts.md`, `spec/emoji.md`, `spec/directives.md` (includes micromark-extension-directive's fixtures, ported) | 300 / 300 |
+
+Where the specs leave room, or where sources disagree, the choice is written down in [`DECISIONS.md`](DECISIONS.md).
+
+## Performance
+
+Parse plus HTML, on a corpus of 24 real READMEs and docs (about 1.2 MB), output flattened to a single string. MB/s, higher is better; from `bun run bench` and `bun run bench:node` (Bun 1.4.3, Node 24):
+
+| Library | Bun | Node |
+|---|---:|---:|
+| `Bun.markdown` (native, Bun only) | 115 | — |
+| **rundown** | **74** | **54** |
+| markdown-it | 18 | 15 |
+| marked | 13 | 16 |
+| micromark + GFM | 1.5 | 1.0 |
+
+Measured separately with the same corpus: commonmark.js runs at about 36 MB/s on both engines, and markdown-wasm (md4c compiled to WebAssembly) at about 130 on Bun and 100 on Node. Both of those return HTML only, with no tree.
+
+Rendering a parsed tree to HTML is ahead of markdown-it and marked on Bun and level with them on Node. Every pathological shape in `bench/pathological.ts` (deep nesting, unclosed brackets, emphasis runs, directive edge cases, …) is checked for linear time. Full results, history and methodology are in [`BENCHMARKS.md`](BENCHMARKS.md).
 
 ## Development
+
+Everything runs on [Bun](https://bun.sh):
 
 ```sh
 bun install
 bun test                # spec examples, AST invariants, linearity, extensions
 bun run scoreboard      # per-section pass rates
-bun run bench           # benchmarks (Bun); bench:node for Node
-bun run fuzz            # seeded fuzzing (see DECISIONS.md T7)
-bun --cpu-prof --cpu-prof-dir=bench/.profiles bench/profile/run.ts parse 5
-bun run profile:node parse 5   # same under V8; summarize with bench/profile/summarize.ts
 bun run typecheck       # project + src-only (no runtime APIs in src/)
+bun run lint
+bun run bench           # benchmarks (Bun); bench:node for Node
+bun run smoke:node      # the spec suite under Node
+bun run fuzz            # seeded fuzzing (see DECISIONS.md T7)
 bun run build           # dist/ (ESM + .d.ts)
 ```
+
+Profiling: `bun --cpu-prof --cpu-prof-dir=bench/.profiles bench/profile/run.ts parse 5`, or `bun run profile:node parse 5` for V8, then summarize with `bench/profile/summarize.ts`.
+
+## Contributing
+
+Issues and pull requests are welcome. A few ground rules keep the project what it is:
+
+- `src/` stays runtime-agnostic and dependency-free.
+- No change may break a passing spec example. Run `bun test` and `bun run scoreboard`.
+- Performance changes come with numbers on both Bun and Node (`bench/profile/abp.ts` does process-level A/B runs). A change that speeds up one engine but slows the other by more than 5% needs a good reason.
+- Behavior that isn't dictated by a spec gets an entry in `DECISIONS.md`.
+
+## Acknowledgements
+
+rundown is tested against, and borrows data from, these projects:
+
+- [cmark-gfm](https://github.com/github/cmark-gfm): `spec.txt`, `extensions.txt` and `normalize.py`, vendored in `test/vendor/` (BSD-2-Clause; spec text CC-BY-SA 4.0).
+- [micromark-extension-directive](https://github.com/micromark/micromark-extension-directive): the directive syntax and its test fixtures (MIT).
+- [gemoji](https://github.com/github/gemoji): the emoji shortcode table (MIT).
+- [Primer Octicons](https://github.com/primer/octicons): the alert icons (MIT).
+- [WHATWG HTML](https://html.spec.whatwg.org/entities.json): the named character reference table.
+
+The benchmark corpus in `bench/corpus/` keeps each file's original license; see [`bench/corpus/SOURCES.md`](bench/corpus/SOURCES.md).
+
+## License
+
+[MIT](LICENSE) © Gabriel Vaquer

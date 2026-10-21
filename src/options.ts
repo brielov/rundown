@@ -1,6 +1,6 @@
 // Parser options.
 
-/** Shortcode name (without colons) → emoji character(s). See `markdown-parser/emoji`. */
+/** Shortcode name (without colons) → emoji character(s). See `rundown/emoji`. */
 export type EmojiTable = Readonly<Record<string, string>>;
 
 /** GFM extensions, all enabled by default. */
@@ -23,7 +23,7 @@ export interface ParseOptions {
   alerts?: boolean;
   /**
    * Emoji shortcodes. `false` (default) leaves `:smile:` as literal text. Pass a table, such
-   * as `gemoji` from `markdown-parser/emoji`, to turn known shortcodes into `emoji` nodes.
+   * as `gemoji` from `rundown/emoji`, to turn known shortcodes into `emoji` nodes.
    */
   emoji?: false | EmojiTable;
   /**

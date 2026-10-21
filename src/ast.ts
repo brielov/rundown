@@ -12,7 +12,7 @@
 //
 // The node maps are interfaces so extensions can add node types by declaration merging:
 //
-//   declare module "markdown-parser" {
+//   declare module "rundown" {
 //     interface InlineNodeMap { mark: Mark }
 //   }
 //

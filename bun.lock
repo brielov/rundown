@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "markdown-parser",
+      "name": "rundown",
       "devDependencies": {
         "@types/bun": "latest",
         "@types/markdown-it": "^14.2.0",

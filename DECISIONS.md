@@ -76,7 +76,7 @@ These rules were checked against the reference:
 - The option is therefore `emoji?: false | EmojiTable`:
 
 ```ts
-import { gemoji } from "markdown-parser/emoji";
+import { gemoji } from "rundown/emoji";
 parse(":smile:", { emoji: gemoji }); // emoji node, value "😄"
 parse(":smile:");                    // text ":smile:"
 ```

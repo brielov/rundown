@@ -1,7 +1,22 @@
 {
-  "name": "markdown-parser",
+  "name": "rundown",
   "version": "0.0.0",
   "private": true,
+  "description": "A fast, extensible GFM + generic directives Markdown parser with its own AST",
+  "keywords": [
+    "ast",
+    "commonmark",
+    "directives",
+    "gfm",
+    "markdown",
+    "parser"
+  ],
+  "license": "MIT",
+  "author": "Gabriel Vaquer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brielov/rundown.git"
+  },
   "files": [
     "dist"
   ],

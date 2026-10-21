@@ -38,3 +38,6 @@ bench/.bench.node.mjs
 bench/.node-smoke.mjs
 bench/profile/.node.mjs
 bench/.profiles/
+
+# python bytecode (test/vendor/normalize.py)
+__pycache__/

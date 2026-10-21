@@ -6,7 +6,7 @@ title: Emoji shortcodes
 
 `:name:` is never a text directive (a directive name directly followed
 by `:` is rejected), so by default it stays literal text. Passing an
-emoji table (`emoji: gemoji` from `markdown-parser/emoji`) turns known
+emoji table (`emoji: gemoji` from `rundown/emoji`) turns known
 GitHub shortcodes into `emoji` nodes; `toHtml` renders their character.
 Examples marked `emoji` run with the table.
 
