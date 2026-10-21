@@ -473,17 +473,27 @@ export class InlineParser {
     if (close < 0) return ~p; // no closer: the opening run is literal
     this.flushText(textStart, pos);
     // Line endings become spaces; one space is stripped from each side unless all spaces.
-    let content = t.slice(p, close - open);
-    if (content.indexOf("\n") >= 0) content = content.replaceAll("\n", " ");
-    const n = content.length;
-    if (
-      n >= 2 &&
-      content.charCodeAt(0) === 32 &&
-      content.charCodeAt(n - 1) === 32 &&
-      !allSpaces(content)
-    ) {
-      content = content.slice(1, -1);
+    // Decided on `t` before slicing: reading a fresh slice makes JavaScriptCore copy it.
+    let a = p;
+    let b = close - open;
+    let newline = false;
+    for (let i = a; i < b; i++) {
+      if (t.charCodeAt(i) === 10) {
+        newline = true;
+        break;
+      }
     }
+    if (
+      b - a >= 2 &&
+      isSpaceOrNewline(t.charCodeAt(a)) &&
+      isSpaceOrNewline(t.charCodeAt(b - 1)) &&
+      !allSpacesOrNewlines(t, a, b)
+    ) {
+      a++;
+      b--;
+    }
+    let content = t.slice(a, b);
+    if (newline) content = content.replaceAll("\n", " ");
     this.addItem(
       I_NODE,
       pos,
@@ -1027,7 +1037,14 @@ export class InlineParser {
         }
         const close = skipSpaceChars(t, titleEnd, end);
         if (close < end && t.charCodeAt(close) === 41) {
-          url = trimSpaceChars(plain ? t.slice(ds, de) : unescapeString(t, ds, de));
+          if (plain) {
+            // Trimmed on `t`, then sliced (see handleBackticks).
+            let a = ds;
+            let b = de;
+            while (a < b && isSpaceChar(t.charCodeAt(a))) a++;
+            while (b > a && isSpaceChar(t.charCodeAt(b - 1))) b--;
+            url = t.slice(a, b);
+          } else url = trimSpaceChars(unescapeString(t, ds, de));
           title = titleEnd > titleStart ? unescapeString(t, titleStart + 1, titleEnd - 1) : "";
           matchEnd = close + 1;
         }
@@ -1420,8 +1437,12 @@ function trimSpaceChars(s: string): string {
   return a === 0 && b === s.length ? s : s.slice(a, b);
 }
 
-function allSpaces(s: string): boolean {
-  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) !== 32) return false;
+function isSpaceOrNewline(c: number): boolean {
+  return c === 32 || c === 10;
+}
+
+function allSpacesOrNewlines(t: string, a: number, b: number): boolean {
+  for (let i = a; i < b; i++) if (!isSpaceOrNewline(t.charCodeAt(i))) return false;
   return true;
 }
 
