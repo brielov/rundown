@@ -1,5 +1,5 @@
 // Differential check for optimizations: the working tree's src/ must produce the same AST
-// (positions included) and HTML as a snapshot (`cp -r src <dir>`), over the corpus, every
+// (positions included), HTML, text and element tree as a snapshot (`cp -r src <dir>`), over the corpus, every
 // spec example and seeded fuzz inputs, in three configurations.
 // Usage: bun bench/profile/diff.ts <snapshot-src-dir> [fuzz inputs, default 30000]
 import { readdirSync, readFileSync } from "node:fs";
@@ -49,7 +49,9 @@ for (const src of inputs) {
     const tb = b.parse(src).tree;
     if (
       JSON.stringify(ta, replacer) !== JSON.stringify(tb, replacer) ||
-      cur.toHtml(ta) !== base.toHtml(tb)
+      cur.toHtml(ta) !== base.toHtml(tb) ||
+      cur.toText(ta) !== base.toText(tb) ||
+      JSON.stringify(cur.toElements(ta)) !== JSON.stringify(base.toElements(tb))
     ) {
       if (differences++ < 5) console.log(`${name}: ${JSON.stringify(src).slice(0, 200)}`);
     }
