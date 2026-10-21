@@ -67,6 +67,18 @@ describe("task lists", () => {
       '<input type="checkbox" checked="" disabled="" /> done',
     );
   });
+
+  test("a marker at the end of its line or of the input is a task (DECISIONS G3)", () => {
+    const empty = '<li><input type="checkbox" disabled="" /> </li>';
+    for (const src of ["- [ ]", "- [ ]\n", "- [ ]\n- b", "- a\n  - [ ]", "> - [ ]"]) {
+      expect(toHtml(tree(src))).toContain(empty);
+    }
+    // After definitions the marker is scanned on the joined text: same rule.
+    expect(toHtml(tree("- [d]: /u\n  [ ]"))).toContain(empty);
+    expect(toHtml(tree("- [d]: /u\n  [ ]\n  x"))).toContain(
+      '<input type="checkbox" disabled="" /> x',
+    );
+  });
 });
 
 describe("footnotes", () => {

@@ -42,7 +42,8 @@ export function scanTaskMarker(t: string, from: number): number {
   if (t.charCodeAt(p) !== 91 || t.charCodeAt(p + 2) !== 93) return -1;
   const c = t.charCodeAt(p + 1);
   if (c !== 32 && c !== 9 && c !== 120 && c !== 88) return -1;
-  const after = t.charCodeAt(p + 3);
+  // The end of the text is the end of a line (see DECISIONS G3).
+  const after = p + 3 < t.length ? t.charCodeAt(p + 3) : 10;
   if (after !== 32 && after !== 9 && after !== 10) return -1;
   taskChecked = c === 120 || c === 88;
   return p + 3;
@@ -50,7 +51,8 @@ export function scanTaskMarker(t: string, from: number): number {
 
 /**
  * `scanTaskMarker` on a source line `s[from, end)` (the first line of a paragraph): past `end`
- * counts as a line ending. Returns the source offset after the marker, or -1.
+ * is a line ending or the end of input, both of which count as whitespace (DECISIONS G3).
+ * Returns the source offset after the marker, or -1.
  */
 export function scanTaskMarkerAt(s: string, from: number, end: number): number {
   let p = from;

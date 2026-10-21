@@ -234,6 +234,7 @@ We mirror the limits of the spec's reference implementation. None of them change
   - it rejects `[X]`;
   - it then decides `checked` by searching the whole line for `[x]`.
 - A marker followed by nothing (`- [ ] `) gives a task item with no paragraph, as in cmark-gfm.
+- **End of line and end of input (level 6):** a marker at the end of its line counts as followed by whitespace (the line ending), and so does one at the end of the input (`- [ ]` with no final newline): CommonMark ends a line "by a line ending or by the end of file", and output shouldn't depend on a trailing newline. Phase 8 got both wrong (the joined paragraph text had lost the line ending, so `- [ ]\n- b` rendered `[ ]` literally); phase 9 fixed it, first by accident, now deliberately and tested.
 
 ### G4. Extended autolinks (level 3)
 - These are ports of cmark-gfm's `check_domain`, `autolink_delim`, `www_match`, `url_match` and the email post-pass, including:
