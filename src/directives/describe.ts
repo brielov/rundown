@@ -140,6 +140,11 @@ export function describeDirectives(
     } else if (spec.additionalAttributes === false) {
       facts.push("- No attributes.");
     }
+    if (
+      spec.duplicateAttributes === false &&
+      (keys.length > 0 || spec.additionalAttributes !== false)
+    )
+      facts.push("- Use each attribute at most once.");
     if (facts.length > 0) out.push("", ...facts);
     const examples = spec.examples ?? [];
     if (examples.length > 0) {

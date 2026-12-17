@@ -51,6 +51,11 @@ export interface DirectiveSpec<
    * gets an `"unknown-attribute"` diagnostic and the node keeps `data: null`.
    */
   additionalAttributes?: boolean;
+  /**
+   * Whether attribute names may repeat (default true). With false, each repeat gets a
+   * "duplicate-attribute" diagnostic, including shorthand for id and class.
+   */
+  duplicateAttributes?: boolean;
   /** What the directive does. This and the fields below are for `describeDirectives`. */
   description?: string;
   /** What the `[label]` holds. Leave it out if the directive takes no label. */
@@ -97,6 +102,15 @@ export class DirectiveRecord {
   /** Source ranges of attribute values by key (last occurrence wins, like the values). */
   readonly ranges = new Map<DirectiveNode, Record<string, [number, number]>>();
 
+  // Allocate only when a directive that disallows repeats actually has one.
+  duplicates?: Map<DirectiveNode, Diagnostic[]>;
+
+  readonly specs: ReadonlyMap<string, DirectiveSpec>;
+
+  constructor(specs: ReadonlyMap<string, DirectiveSpec>) {
+    this.specs = specs;
+  }
+
   add(node: DirectiveNode, array: unknown[], index: number): void {
     this.nodes.push(node);
     this.arrays.push(array);
@@ -114,8 +128,24 @@ export function recordRanges(
 ): void {
   if (pairs.length === 0) return;
   const out: Record<string, [number, number]> = Object.create(null);
+  let duplicates: Diagnostic[] | undefined;
   for (let i = 0; i < pairs.length / 2; i++) {
-    out[pairs[i * 2]!] = [toSource(ranges[i * 4 + 2]!), toSource(ranges[i * 4 + 3]!)];
+    const key = pairs[i * 2]!;
+    if (out[key] !== undefined && record.specs.get(node.name)?.duplicateAttributes === false) {
+      duplicates ??= [];
+      duplicates.push({
+        severity: "error",
+        code: "duplicate-attribute",
+        message: `Directive "${node.name}" repeats attribute "${key}". Use it only once.`,
+        start: toSource(ranges[i * 4]!),
+        end: toSource(ranges[i * 4 + 1]!),
+      });
+    }
+    out[key] = [toSource(ranges[i * 4 + 2]!), toSource(ranges[i * 4 + 3]!)];
+  }
+  if (duplicates) {
+    record.duplicates ??= new Map();
+    record.duplicates.set(node, duplicates);
   }
   record.ranges.set(node, out);
 }
@@ -172,11 +202,11 @@ function replaceAt(array: unknown[], index: number, items: readonly unknown[]): 
 export function applyRegistry(
   tree: Root,
   record: DirectiveRecord,
-  specs: ReadonlyMap<string, DirectiveSpec>,
   unknown: UnknownDirectives,
   diagnostics: Diagnostic[],
 ): void {
   const source = tree.source;
+  const specs = record.specs;
   for (let i = record.nodes.length - 1; i >= 0; i--) {
     const node = record.nodes[i]!;
     const array = record.arrays[i]!;
@@ -218,7 +248,9 @@ export function applyRegistry(
     // Coerce attributes.
     // Null prototype, like `node.attributes`: an attribute may be called `__proto__`.
     const data: Record<string, unknown> = Object.create(null);
-    let valid = true;
+    const duplicates = record.duplicates?.get(node);
+    if (duplicates) for (const error of duplicates) diagnostics.push(error);
+    let valid = duplicates === undefined;
     const schemas = spec.attributes;
     const ranges = record.ranges.get(node);
     if (spec.additionalAttributes === false) {

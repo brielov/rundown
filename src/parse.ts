@@ -92,13 +92,13 @@ export function createParser<const D extends DirectiveSpecs = {}>(
   return {
     parse(src: string): ParseResult {
       const diagnostics: Diagnostic[] = [];
-      const record = registry ? new DirectiveRecord() : null;
+      const record = registry ? new DirectiveRecord(specs) : null;
       const build: BuildConfig = { options, inline, record };
       return withNulMode(src, () => {
         const blocks = new BlockParser(src, options, block);
         blocks.parse();
         const tree = buildTree(blocks, build);
-        if (record !== null) applyRegistry(tree, record, specs, unknown, diagnostics);
+        if (record !== null) applyRegistry(tree, record, unknown, diagnostics);
         return { tree, diagnostics };
       });
     },
