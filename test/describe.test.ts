@@ -51,6 +51,14 @@ describe("attribute schema metadata", () => {
 });
 
 describe("describeDirectives", () => {
+  test("only strict directives ask for unique attribute names", () => {
+    const unique = { ...chart, duplicateAttributes: false };
+    const hint = "Use each attribute at most once.";
+    expect(createParser({ directives: { unique } }).describeDirectives()).toContain(hint);
+    expect(describeDirectives({ chart })).not.toContain(hint);
+    expect(directiveJsonSchema(unique)).toEqual(directiveJsonSchema(chart));
+  });
+
   test("a full section", () => {
     expect(describeDirectives({ chart })).toBe(
       [

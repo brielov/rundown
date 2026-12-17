@@ -85,6 +85,50 @@ describe("directive registry", () => {
     expect(node.data).toBeNull();
   });
 
+  test("duplicateAttributes is opt-in per directive and reports each repeated attribute", () => {
+    let calls = 0;
+    const map = defineDirective({
+      kind: "leaf",
+      attributes: { ref: string() },
+      duplicateAttributes: false,
+      transform() {
+        calls++;
+      },
+    });
+    const md = createParser({ directives: { map, other: { attributes: map.attributes } } });
+    const src = '::map{ref=a ref="b" ref=c}\n::other{ref=x ref=y .one.two}';
+    const { tree, diagnostics } = md.parse(src);
+    expect(diagnostics.map((d) => [d.code, src.slice(d.start, d.end)])).toEqual([
+      ["duplicate-attribute", 'ref="b"'],
+      ["duplicate-attribute", "ref=c"],
+    ]);
+    expect(diagnostics[0]!.message).toContain('"ref"');
+    expect(tree.children[0]).toMatchObject({ attributes: { ref: "c" }, data: null });
+    expect(tree.children[1]).toMatchObject({
+      attributes: { ref: "y", class: "one two" },
+      data: { ref: "y" },
+    });
+    expect(calls).toBe(0);
+    expect(md.parse("::map{ref=a}").diagnostics).toEqual([]);
+    expect(calls).toBe(1);
+  });
+
+  test("duplicate checks track shorthand, flags and source offsets across directive kinds", () => {
+    const md = createParser({ directives: { x: { duplicateAttributes: false } } });
+    for (const [src, repeated] of [
+      ["> a\n> b :x{id=first #second}", "#second"],
+      [":::x{.one.two}\nbody\n:::", ".two"],
+      ["::x{flag flag}", "flag"],
+      ["::x{__proto__=a __proto__=b}", "__proto__=b"],
+    ] as const) {
+      const { diagnostics } = md.parse(src);
+      const start = src.lastIndexOf(repeated);
+      expect(diagnostics).toMatchObject([
+        { code: "duplicate-attribute", severity: "error", start, end: start + repeated.length },
+      ]);
+    }
+  });
+
   test("offsets of inline attribute values map through container prefixes", () => {
     const md = createParser({ directives: { x: { attributes: { n: number() } } } });
     const src = "> a\n> b :x{n=abc}";

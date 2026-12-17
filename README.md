@@ -206,6 +206,7 @@ const html = toHtml(tree, {
 
 **When something's wrong:**
 - **Invalid or missing attributes, or the wrong kind:** a diagnostic with source offsets. Bad attributes point at the value. The node stays as it was, with `data: null`.
+- **Repeated attributes** merge for `class` and otherwise keep the last value by default. Set `duplicateAttributes: false` on a directive to flag each repeat, leave `data` null and skip its transform. Shorthand counts too. Write `class="one two"` to supply several classes in one attribute.
 - **Unregistered names** follow `unknownDirectives`:
   - `"keep"` (the default) leaves them as nodes;
   - `"text"` turns them back into their literal source text;
@@ -330,6 +331,7 @@ const chart = defineDirective({
   description: "Render a chart from a CSV file.",
   label: "The chart's caption.",
   additionalAttributes: false, // report invented attributes instead of ignoring them
+  duplicateAttributes: false, // report repeated keys such as two different src values
   attributes: {
     type: withDescription(oneOf("pie", "bar", "line"), "Chart type."),
     src: withDescription(string(), "URL of a CSV file."),
@@ -367,6 +369,7 @@ Use it as a leaf directive: `::chart[…]{…}` on a line of its own.
   - `src` (a string, required): URL of a CSV file.
   - `height` (an integer, default 200)
   - No other attributes.
+- Use each attribute at most once.
 
 Example:
 
