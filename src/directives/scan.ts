@@ -224,7 +224,7 @@ export function attributesFrom(pairs: readonly string[]): Record<string, string>
   for (let i = 0; i < pairs.length; i += 2) {
     const k = pairs[i]!;
     const v = pairs[i + 1]!;
-    if (k === "class" && attrs.class !== undefined) attrs.class += ` ${v}`;
+    if (k === "class" && attrs["class"] !== undefined) attrs["class"] += ` ${v}`;
     else attrs[k] = v;
   }
   return attrs;
