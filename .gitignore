@@ -41,3 +41,6 @@ bench/.profiles/
 
 # python bytecode (test/vendor/normalize.py)
 __pycache__/
+
+# v2 measurement scratch files (bench/v2/size.ts)
+bench/v2/.tmp/
