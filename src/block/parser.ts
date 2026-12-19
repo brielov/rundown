@@ -88,6 +88,11 @@ export class BlockParser {
   firstNonspaceColumn = 0;
   indent = 0;
   blank = false;
+  /**
+   * The last line was blank and left only list items with content open, ending in
+   * `current`. Another blank line would then change nothing: it is skipped.
+   */
+  private blankIsNoop = false;
   partiallyConsumedTab = false;
   thematicBreakKillPos = 0;
   allMatched = false;
@@ -312,12 +317,42 @@ export class BlockParser {
     this.blank = false;
     this.partiallyConsumedTab = false;
     this.lineNumber++;
+    if (this.blankIsNoop && this.isBlankLine(lineStart, lineEnd)) return;
 
+    this.blankIsNoop = false;
     const lastMatched = this.checkOpenBlocks();
     if (lastMatched === null) return;
     this.lastMatched = lastMatched;
     const container = this.openNewBlocks(lastMatched, this.allMatched);
     this.addTextToContainer(container, this.lastMatched);
+    if (this.blank) this.blankIsNoop = this.onlyItemsOpen();
+  }
+
+  private isBlankLine(start: number, end: number): boolean {
+    const s = this.s;
+    for (let i = start; i < end; i++) {
+      const c = s.charCodeAt(i);
+      if (c !== 32 && c !== 9) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether every open block below the root is a list item with content, the deepest being
+   * `current`. Such items match a blank line without change, and no block (nor an extension,
+   * unless one is triggered by the line end) starts on one.
+   */
+  private onlyItemsOpen(): boolean {
+    if (this.blockExt[10] !== undefined) return false;
+    let b = this.root;
+    for (;;) {
+      const kids = b.children;
+      const last = kids.length === 0 ? null : kids[kids.length - 1]!;
+      if (last === null || !last.open) return b !== this.root && b === this.current;
+      if (last.kind !== K_ITEM && last.kind !== K_LIST) return false;
+      if (last.kind === K_ITEM && last.children.length === 0) return false;
+      b = last;
+    }
   }
 
   /** Matches continuation markers of open blocks. Returns the last matched block, or null. */

@@ -439,6 +439,7 @@ An expected output of `<IGNORE>` only asserts that parsing doesn't fail, as in c
 - **Labels:** `normalizeLabel` has an ASCII path (no leading, trailing or repeated whitespace) that is a single `toUpperCase`.
 - **Values:** contiguous code and HTML block values are one `slice`.
 - **Text runs:** adjacent plain-text tokens are kept as one source range and sliced once, instead of concatenated piece by piece.
+- **Repeated blank lines in lists:** once a blank line leaves only list items with content open, another blank line changes nothing, so it's skipped. Before, every blank line rematched each open item: 40,000 blank lines after 99 nested items took 60 ms, now under 1 ms. `test/blank-lines.test.ts` compares trees with the skip on and off.
 
 ### R5. Allocation shape (V8-driven, neutral or better on JavaScriptCore)
 - **Measurement:** V8 spent about 17% of parse time in GC, mostly scavenges copying the blocks and nodes of the document being parsed.
