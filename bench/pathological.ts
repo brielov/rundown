@@ -41,6 +41,8 @@ export const PATHOLOGICAL: Record<string, (n: number) => string> = {
     for (let i = 0; i < n; i++) s += `[${i}]: u\n`;
     return `${s}${"[0] ".repeat(n)}\n`;
   },
+  // A definition between every pair of blocks: one definition group per child of the root.
+  "definitions between blocks": (n) => "[a]: u\n\n# h\n\n".repeat(Math.max(1, n >> 1)),
   "many colons": (n) => ":".repeat(n),
   "text directives with unclosed labels": (n) => " :a[".repeat(n),
   "text directives with unclosed attributes": (n) => " :a{b=".repeat(n),

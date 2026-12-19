@@ -198,6 +198,27 @@ describe("directive registry", () => {
     );
   });
 
+  test('unknownDirectives: "text" runs before an unknown container is unwrapped', () => {
+    // Children are processed before their container (reverse document order), so the
+    // container's children are already transformed when it is turned back into text.
+    const md = createParser({
+      unknownDirectives: "text",
+      directives: { drop: { transform: () => null } },
+    });
+    const cases: [string, string][] = [
+      [":::outer\n::drop\n:::", "<p>:::outer</p>\n<p>:::</p>\n"],
+      [
+        "::::outer\n:::inner\na\n::drop\n:::\n::::",
+        "<p>::::outer</p>\n<p>:::inner</p>\n<p>a</p>\n<p>:::</p>\n<p>::::</p>\n",
+      ],
+    ];
+    for (const [src, html] of cases) {
+      const { tree } = md.parse(src);
+      expect(checkInvariants(tree)).toEqual([]);
+      expect(toHtml(tree)).toBe(html);
+    }
+  });
+
   test('unknownDirectives: "error" keeps nodes and reports', () => {
     const md = createParser({ directives: { known: {} }, unknownDirectives: "error" });
     const src = ":known :unknown";

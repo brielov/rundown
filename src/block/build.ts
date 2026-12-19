@@ -291,10 +291,11 @@ class TreeBuilder {
   }
 
   /** Records a directive block node for the registry (with attribute ranges, if known). */
-  private recordBlock(node: Block, array: Block[], index: number, state: unknown): void {
+  private recordBlock(node: Block, array: Block[], index: number, state: unknown, slot = -1): void {
     const record = this.record;
     if (record === null || !isDirective(node)) return;
-    record.add(node, array, index);
+    if (slot >= 0) record.set(slot, node, array, index);
+    else record.add(node, array, index);
     const st = state as { pairs?: string[] | null; ranges?: number[] | null } | null;
     if (st?.pairs) recordRanges(record, node, st.pairs, st.ranges!, (o) => o);
   }
@@ -324,6 +325,10 @@ class TreeBuilder {
     // Extension containers are finished after their children: their slot in the parent.
     const slotArrays: (Block[] | null)[] = [null];
     const slotIndices: number[] = [-1];
+    // Their registry entries, reserved on entry so they precede their children's (or -1).
+    const recordSlots: number[] = [-1];
+    // Next unconsumed definition group of each state: groups are in nondecreasing index order.
+    const groupCursors: number[] = [0];
 
     while (states.length > 0) {
       const top = states.length - 1;
@@ -332,7 +337,11 @@ class TreeBuilder {
       const out = outs[top]!;
       const groups = p.definitionGroups.get(b);
       if (groups !== undefined) {
-        for (const g of groups) if (g.index === i) for (const d of g.definitions) out.push(d);
+        let g = groupCursors[top]!;
+        for (; g < groups.length && groups[g]!.index === i; g++) {
+          for (const d of groups[g]!.definitions) out.push(d);
+        }
+        groupCursors[top] = g;
       }
       if (i >= b.children.length) {
         states.pop();
@@ -340,10 +349,12 @@ class TreeBuilder {
         outs.pop();
         const slotArray = slotArrays.pop()!;
         const slotIndex = slotIndices.pop()!;
+        const recordSlot = recordSlots.pop()!;
+        groupCursors.pop();
         if (slotArray !== null) {
           const node = this.finishExtension(b, out);
           slotArray[slotIndex] = node;
-          this.recordBlock(node, slotArray, slotIndex, b.extState);
+          this.recordBlock(node, slotArray, slotIndex, b.extState, recordSlot);
         }
         release(b);
         continue;
@@ -383,6 +394,8 @@ class TreeBuilder {
           outs.push([]);
           slotArrays.push(out);
           slotIndices.push(out.length - 1);
+          recordSlots.push(this.record === null ? -1 : this.record.reserve());
+          groupCursors.push(0);
           break;
         case K_BLOCKQUOTE: {
           const type = b === p.root && this.options.alerts ? this.alertType(c) : null;
@@ -406,6 +419,8 @@ class TreeBuilder {
             outs.push(node.children);
             slotArrays.push(null);
             slotIndices.push(-1);
+            recordSlots.push(-1);
+            groupCursors.push(0);
             break;
           }
           const node = blockquote(c.start, c.end, []);
@@ -415,6 +430,8 @@ class TreeBuilder {
           outs.push(node.children);
           slotArrays.push(null);
           slotIndices.push(-1);
+          recordSlots.push(-1);
+          groupCursors.push(0);
           break;
         }
         case K_FOOTNOTE: {
@@ -425,6 +442,8 @@ class TreeBuilder {
           outs.push(node.children);
           slotArrays.push(null);
           slotIndices.push(-1);
+          recordSlots.push(-1);
+          groupCursors.push(0);
           break;
         }
         case K_LIST: {
@@ -442,6 +461,8 @@ class TreeBuilder {
           outs.push(node.children as unknown as Block[]);
           slotArrays.push(null);
           slotIndices.push(-1);
+          recordSlots.push(-1);
+          groupCursors.push(0);
           break;
         }
         case K_ITEM: {
@@ -453,6 +474,8 @@ class TreeBuilder {
           outs.push(node.children);
           slotArrays.push(null);
           slotIndices.push(-1);
+          recordSlots.push(-1);
+          groupCursors.push(0);
           break;
         }
       }

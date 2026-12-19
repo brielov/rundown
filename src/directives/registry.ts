@@ -96,7 +96,8 @@ export type UnknownDirectives = "keep" | "text" | "error";
 
 /** Directives recorded during a parse: node, the array holding it, and its index there. */
 export class DirectiveRecord {
-  readonly nodes: DirectiveNode[] = [];
+  /** `null` marks a reserved entry whose node never turned out to be a directive. */
+  readonly nodes: (DirectiveNode | null)[] = [];
   readonly arrays: unknown[][] = [];
   readonly indices: number[] = [];
   /** Source ranges of attribute values by key (last occurrence wins, like the values). */
@@ -115,6 +116,23 @@ export class DirectiveRecord {
     this.nodes.push(node);
     this.arrays.push(array);
     this.indices.push(index);
+  }
+
+  /**
+   * Reserves an entry at the current position, for a container built after its children:
+   * filling it later with `set` keeps entries in document order.
+   */
+  reserve(): number {
+    this.nodes.push(null);
+    this.arrays.push([]);
+    this.indices.push(-1);
+    return this.nodes.length - 1;
+  }
+
+  set(slot: number, node: DirectiveNode, array: unknown[], index: number): void {
+    this.nodes[slot] = node;
+    this.arrays[slot] = array;
+    this.indices[slot] = index;
   }
 }
 
@@ -208,7 +226,8 @@ export function applyRegistry(
   const source = tree.source;
   const specs = record.specs;
   for (let i = record.nodes.length - 1; i >= 0; i--) {
-    const node = record.nodes[i]!;
+    const node = record.nodes[i];
+    if (node == null) continue; // reserved for a container that is not a directive
     const array = record.arrays[i]!;
     const index = record.indices[i]!;
     if (array[index] !== node) continue;
