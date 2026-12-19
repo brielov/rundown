@@ -16,9 +16,10 @@ import {
   type RenderContext,
   type Renderer,
 } from "./render.ts";
+import { resolveSafety, type SafetyOptions } from "./safety.ts";
 import { createStringRenderer, join } from "./string.ts";
 
-export interface HtmlOptions {
+export interface HtmlOptions extends SafetyOptions {
   /** GFM's disallowed raw HTML filter (`<script>` → `&lt;script>` etc.). Default `true`. */
   tagfilter?: boolean;
   /** Add GitHub's Octicon to alert titles. Default `false`. */
@@ -195,6 +196,9 @@ function footnoteBackrefs(def: FootnoteDefinition): string {
 export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> {
   const tagfilter = options.tagfilter !== false;
   const alertIcons = options.alertIcons === true;
+  const { rawHtml, allowUrl } = resolveSafety(options);
+  const raw = (html: string): string =>
+    rawHtml === "escape" ? escapeHtml(html) : tagfilter ? filterTags(html) : html;
   // Footnote definitions render in place as nothing, and inside the footnotes section
   // (rendered from the root callback) as list items.
   let inFootnoteSection = 0;
@@ -279,7 +283,8 @@ export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> 
       return `<pre><code class="language-${escapeHtml(info.slice(0, end))}">${value}</code></pre>\n`;
     },
     htmlBlock(node) {
-      const value = tagfilter ? filterTags(node.value) : node.value;
+      if (rawHtml === "drop") return null;
+      const value = raw(node.value);
       return value.endsWith("\n") ? value : `${value}\n`;
     },
     definition() {
@@ -345,15 +350,17 @@ export function createHtmlRenderer(options: HtmlOptions = {}): Renderer<string> 
       return node.hard ? "<br />\n" : "\n";
     },
     link(node, children) {
+      if (allowUrl !== null && !allowUrl(node.url, "link")) return join(children);
       const title = node.title === "" ? "" : ` title="${escapeHtml(node.title)}"`;
       return `<a href="${escapeHref(node.url)}"${title}>${join(children)}</a>`;
     },
     image(node) {
+      if (allowUrl !== null && !allowUrl(node.url, "image")) return plainText(node.children);
       const title = node.title === "" ? "" : ` title="${escapeHtml(node.title)}"`;
       return `<img src="${escapeHref(node.url)}" alt="${plainText(node.children)}"${title} />`;
     },
     htmlInline(node) {
-      return tagfilter ? filterTags(node.value) : node.value;
+      return rawHtml === "drop" ? null : raw(node.value);
     },
     footnoteReference(node) {
       const label = escapeHref(node.label);

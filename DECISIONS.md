@@ -138,6 +138,13 @@ parse(":smile:");                    // text ":smile:"
 - spec.txt expects raw HTML and every URL passed through. That matches cmark-gfm's `--unsafe` mode, which its spec runner uses. cmark's `scan_dangerous_url` filtering would break spec examples.
 - `toHtml` therefore renders like `--unsafe`, plus the GFM tagfilter, which is on by default. A safe mode can be added as an option later.
 
+### H8. Opt-in safe rendering (level 6)
+- `toHtml` and `toElements` take `safe`, `rawHtml` and `allowUrl`. The defaults keep H4's behavior; `safe: true` means `rawHtml: "escape"` and `allowUrl: isSafeUrl`, and explicit options win over it.
+- **Raw HTML is escaped, not dropped, by `safe`:** untrusted input (model output above all) sometimes writes HTML on purpose, and showing it as text loses nothing silently. Escaped block HTML has no wrapper, like kept block HTML. `"drop"` is there for the other choice.
+- **A refused URL keeps the content:** a link renders as its children and an image as its alt text, rather than an empty `href` as in cmark's safe mode, so nothing reads as a broken link.
+- **`isSafeUrl` is an allowlist:** relative URLs, `http:`, `https:` and `mailto:`. The scheme is read as browsers read it (leading spaces and controls skipped, tabs and newlines inside it ignored), because `toElements` hands URLs to frameworks unescaped. Anything with an unknown or malformed scheme is refused.
+- **Checks happen at render time, in the built-in callbacks.** The tree stays faithful to the source, and a `nodes` or extension callback that replaces `link`, `image` or a raw HTML type is trusted to do its own checking.
+
 ## AST
 
 ### A1. Shapes (level 1; reviewed and approved with changes after phase 1)

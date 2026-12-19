@@ -100,7 +100,30 @@ Default directive markup:
 
 `id` and `class` become real attributes and every other attribute becomes `data-*`. Values are escaped.
 
-Raw HTML is passed through, minus the tagfilter. URLs aren't sanitized, because that's what the spec expects. If your input isn't trusted, sanitize the output.
+By default, raw HTML is passed through, minus the tagfilter, and URLs aren't sanitized, because that's what the spec expects.
+
+#### Untrusted input
+
+For Markdown you don't control, such as model output, pass `safe: true` to `toHtml` or `toElements`:
+
+```ts
+toHtml(tree, { safe: true });
+```
+
+- raw HTML is escaped, so it shows as text;
+- links and images are kept only for relative, `http:`, `https:` and `mailto:` URLs (`isSafeUrl`); a refused link renders as its text and a refused image as its alt text.
+
+Each part can be set on its own, and explicit options win over `safe`:
+
+```ts
+toHtml(tree, {
+  safe: true,
+  rawHtml: "drop", // or "keep" / "escape"
+  allowUrl: (url, kind) => (kind === "image" ? url.startsWith("data:image/") : isSafeUrl(url)),
+});
+```
+
+Your own `nodes`, `directives` and extension callbacks are trusted: one that replaces `link`, `image` or raw HTML rendering does its own checking.
 
 #### `render<T>`: any output type
 
@@ -137,7 +160,8 @@ const out = render<string>(tree, {
 
 `toElements(tree)` returns a framework-agnostic tree of `{ tag, props, children }` elements:
 - props use HTML attribute names, such as `class`;
-- raw HTML becomes `{ tag: "#raw", props: { html } }`, so you decide how, or whether, to inject it.
+- raw HTML becomes `{ tag: "#raw", props: { html } }`, so you decide how, or whether, to inject it;
+- `toElements(tree, { safe: true })` takes the same safety options as `toHtml`; escaped raw HTML is a plain string, so no `#raw` elements remain.
 
 With React:
 

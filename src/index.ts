@@ -80,4 +80,5 @@ export {
   type Props,
 } from "./render/element.ts";
 export { escapeHref, escapeHtml } from "./render/escape.ts";
+export { isSafeUrl, type SafetyOptions } from "./render/safety.ts";
 export { normalizeLabel } from "./util/normalize.ts";

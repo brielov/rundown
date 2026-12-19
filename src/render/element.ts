@@ -4,6 +4,7 @@
 import type { DirectiveNode, FootnoteDefinition, Root } from "../ast.ts";
 import { plainText } from "./html.ts";
 import { render, type Renderer } from "./render.ts";
+import { resolveSafety, type SafetyOptions } from "./safety.ts";
 
 export type Props = Record<string, string | number | boolean>;
 
@@ -50,7 +51,11 @@ const ALERT_TITLES: Record<string, string> = {
 let elementRenderer: Renderer<ElementOutput> | null = null;
 
 /** The element-tree renderer (the same structure `toHtml` produces, as data). */
-export function createElementRenderer(): Renderer<ElementOutput> {
+export function createElementRenderer(options: SafetyOptions = {}): Renderer<ElementOutput> {
+  const { rawHtml, allowUrl } = resolveSafety(options);
+  // Escaped raw HTML is a plain string: frameworks render strings as text.
+  const raw = (html: string): ElementOutput | null =>
+    rawHtml === "drop" ? null : rawHtml === "escape" ? html : el("#raw", { html });
   let inFootnotes = 0;
   return {
     text: (value) => value,
@@ -97,8 +102,8 @@ export function createElementRenderer(): Renderer<ElementOutput> {
           el("code", lang === "" ? {} : { class: `language-${lang}` }, [n.value]),
         ]);
       },
-      htmlBlock: (n) => el("#raw", { html: n.value }),
-      htmlInline: (n) => el("#raw", { html: n.value }),
+      htmlBlock: (n) => raw(n.value),
+      htmlInline: (n) => raw(n.value),
       definition: () => null,
       table(n, c) {
         const rows = flatten(c);
@@ -135,14 +140,18 @@ export function createElementRenderer(): Renderer<ElementOutput> {
       inlineCode: (n) => el("code", {}, [n.value]),
       break: (n) => (n.hard ? el("br", {}) : "\n"),
       link: (n, c) =>
-        el("a", n.title === "" ? { href: n.url } : { href: n.url, title: n.title }, c),
+        allowUrl !== null && !allowUrl(n.url, "link")
+          ? flatten(c)
+          : el("a", n.title === "" ? { href: n.url } : { href: n.url, title: n.title }, c),
       image: (n) =>
-        el(
-          "img",
-          n.title === ""
-            ? { src: n.url, alt: plainText(n.children, String) }
-            : { src: n.url, alt: plainText(n.children, String), title: n.title },
-        ),
+        allowUrl !== null && !allowUrl(n.url, "image")
+          ? plainText(n.children, String)
+          : el(
+              "img",
+              n.title === ""
+                ? { src: n.url, alt: plainText(n.children, String) }
+                : { src: n.url, alt: plainText(n.children, String), title: n.title },
+            ),
       emoji: (n) => n.value,
       textDirective: (n, c) => el("span", directiveProps(n), c),
       leafDirective: (n, c) => el("div", directiveProps(n), c),
@@ -161,7 +170,8 @@ export function createElementRenderer(): Renderer<ElementOutput> {
 }
 
 /** Renders a tree to a list of top-level elements. */
-export function toElements(tree: Root): ElementChild[] {
+export function toElements(tree: Root, options?: SafetyOptions): ElementChild[] {
+  if (options !== undefined) return flatten([render(tree, createElementRenderer(options))]);
   elementRenderer ??= createElementRenderer();
   return flatten([render(tree, elementRenderer)]);
 }
