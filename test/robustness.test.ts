@@ -12,7 +12,9 @@ function allOutputs(src: string, options?: Parameters<typeof parse>[1]) {
   toHtml(tree);
   toText(tree);
   toElements(tree);
-  render(tree, { text: (v) => v, fragment: (c) => c.join("") });
+  // Sums text lengths: joining strings would copy the whole subtree at every level, which is
+  // quadratic in depth and times out on slow machines with no fault in the renderer.
+  render(tree, { text: (v) => v.length, fragment: (c) => c.reduce((a, b) => a + b, 0) });
   return tree;
 }
 
