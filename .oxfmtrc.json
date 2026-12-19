@@ -4,6 +4,7 @@
     "bench/corpus/**",
     "test/vendor/**",
     "spec/**",
+    "test/spec-baseline.json",
     "dist/**",
     "bench/.bench.node.mjs",
     "*.md"
