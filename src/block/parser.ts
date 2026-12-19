@@ -107,7 +107,17 @@ export class BlockParser {
   private lmMarker = 0;
   private lmStart = 0;
 
-  constructor(s: string, options: ResolvedOptions, extensions: readonly BlockExtension[] = []) {
+  /** Where parsing starts: 0, or a line start when a stream reparses part of the source. */
+  private readonly from: number;
+
+  /** Parses `s` from `from` up to `to`, a line start or the end of `s`. */
+  constructor(
+    s: string,
+    options: ResolvedOptions,
+    extensions: readonly BlockExtension[] = [],
+    from = 0,
+    to = s.length,
+  ) {
     for (const ext of extensions) {
       for (let i = 0; i < ext.triggers.length; i++) {
         const c = ext.triggers.charCodeAt(i);
@@ -116,7 +126,8 @@ export class BlockParser {
     }
     this.line = new LineView(this);
     this.s = s;
-    this.len = s.length;
+    this.len = to;
+    this.from = from;
     this.options = options;
     this.root = new BlockState(K_DOCUMENT, null, 0, 0);
     this.root.end = s.length;
@@ -137,7 +148,8 @@ export class BlockParser {
   parse(): BlockState {
     const s = this.s;
     const len = this.len;
-    let pos = len > 0 && s.charCodeAt(0) === 0xfeff ? 1 : 0;
+    let pos = this.from;
+    if (pos === 0 && len > 0 && s.charCodeAt(0) === 0xfeff) pos = 1;
     const hasCR = s.indexOf("\r") >= 0;
     while (pos < len) {
       let eol: number;

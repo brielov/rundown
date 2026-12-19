@@ -8,6 +8,7 @@ export {
   type Parser,
   type ParserConfig,
 } from "./parse.ts";
+export type { MarkdownStream, StreamUpdate } from "./stream.ts";
 export { LineIndex, lineIndex, pointAt, type Point } from "./position.ts";
 export { formatDiagnostics, type FormatDiagnosticsOptions } from "./diagnostics.ts";
 

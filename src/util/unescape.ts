@@ -44,9 +44,10 @@ let nulPossible = true;
  * Runs `fn` knowing whether the source contains NUL: when it doesn't (almost always),
  * `replaceNul` skips its scan. Restores the previous mode (parses may nest).
  */
-export function withNulMode<T>(source: string, fn: () => T): T {
+export function withNulMode<T>(source: string, fn: () => T, from = 0, to = source.length): T {
   const prev = nulPossible;
-  nulPossible = source.indexOf("\0") >= 0;
+  const at = source.indexOf("\0", from);
+  nulPossible = at >= 0 && at < to;
   try {
     return fn();
   } finally {

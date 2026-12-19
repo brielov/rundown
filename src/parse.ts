@@ -17,6 +17,7 @@ import type { BlockExtension, InlineExtension } from "./extension.ts";
 import { emojiExtension } from "./inline/emoji.ts";
 import { resolveOptions, type Diagnostic, type ParseOptions } from "./options.ts";
 import type { DirectiveCallback, RenderContext } from "./render/render.ts";
+import { createStream, type MarkdownStream, type RangeResult } from "./stream.ts";
 import { withNulMode } from "./util/unescape.ts";
 
 export interface ParseResult {
@@ -51,6 +52,11 @@ export type DirectiveRenderers<D extends DirectiveSpecs, T> = {
 export interface Parser<D extends DirectiveSpecs = DirectiveSpecs> {
   /** Parses a document. Never throws; problems are returned as diagnostics. */
   parse(src: string): ParseResult;
+  /**
+   * Starts an incremental parse for a document that arrives in chunks. Each update equals
+   * `parse` of the source so far; top-level blocks that can't change are parsed only once.
+   */
+  stream(): MarkdownStream;
   /**
    * Types render callbacks for the registered directives (identity at runtime): pass the
    * result as `directives` to `render`/`toHtml`.
@@ -89,18 +95,32 @@ export function createParser<const D extends DirectiveSpecs = {}>(
   // Zero cost unless something has to happen to directives after parsing.
   const registry = specs.size > 0 || unknown !== "keep";
 
-  return {
-    parse(src: string): ParseResult {
-      const diagnostics: Diagnostic[] = [];
-      const record = registry ? new DirectiveRecord(specs) : null;
-      const build: BuildConfig = { options, inline, record };
-      return withNulMode(src, () => {
-        const blocks = new BlockParser(src, options, block);
+  function parseRange(src: string, from: number, to: number): RangeResult {
+    const diagnostics: Diagnostic[] = [];
+    const record = registry ? new DirectiveRecord(specs) : null;
+    const build: BuildConfig = { options, inline, record };
+    return withNulMode(
+      src,
+      () => {
+        const blocks = new BlockParser(src, options, block, from, to);
         blocks.parse();
+        const cut = lastCut(src, from, to, blocks.root.children);
         const tree = buildTree(blocks, build);
         if (record !== null) applyRegistry(tree, record, unknown, diagnostics);
-        return { tree, diagnostics };
-      });
+        return { tree, diagnostics, cut };
+      },
+      from,
+      to,
+    );
+  }
+
+  return {
+    parse(src: string): ParseResult {
+      const { tree, diagnostics } = parseRange(src, 0, src.length);
+      return { tree, diagnostics };
+    },
+    stream() {
+      return createStream(parseRange);
     },
     renderers<T>(callbacks: DirectiveRenderers<D, T>) {
       return callbacks as unknown as Record<string, DirectiveCallback<T>>;
@@ -121,4 +141,36 @@ const defaultParser = createParser();
 /** Parses with default options (or the given ones). Never throws. */
 export function parse(src: string, options?: ParserConfig): ParseResult {
   return options === undefined ? defaultParser.parse(src) : createParser(options).parse(src);
+}
+
+/**
+ * The line start of the last top-level block whose first line is complete, or -1. Blocks
+ * before it are final: a complete line that starts a block can't become part of an earlier
+ * one, whatever follows. (An incomplete one can: "```" opens a fence, "```a`" doesn't.)
+ */
+function lastCut(
+  s: string,
+  from: number,
+  to: number,
+  children: readonly { start: number }[],
+): number {
+  let i = children.length - 1;
+  if (i < 0) return -1;
+  if (!lineComplete(s, children[i]!.start, to)) i--;
+  if (i < 0) return -1;
+  let p = children[i]!.start;
+  while (p > from) {
+    const c = s.charCodeAt(p - 1);
+    if (c === 10 || c === 13) break;
+    p--;
+  }
+  return p;
+}
+
+function lineComplete(s: string, at: number, to: number): boolean {
+  for (let i = at; i < to; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 10 || c === 13) return true;
+  }
+  return false;
 }

@@ -17,6 +17,7 @@ toHtml(tree); // "<h1>Hello <em>world</em></h1>\n"
 - **Render to anything.** `render<T>` walks the tree with your callbacks; `toHtml`, `toText` and `toElements` (framework-agnostic `{ tag, props, children }`, handy for React) are built on it.
 - **Directives.** `:text[label]{attrs}`, `::leaf[label]{attrs}` and `:::container` blocks, following micromark-extension-directive, with a registry that validates and coerces attributes and reports diagnostics.
 - **Made for LLM output.** The directive registry can describe itself as a prompt section or JSON Schema, and its diagnostics come back as plain text a model can fix its answer from (see [Language models](#language-models)).
+- **Streaming.** `md.stream()` parses a reply as it arrives: finished blocks are parsed once and keep their identity, and every update equals a full parse (see [Streaming](#streaming)).
 - **GitHub alerts** (`> [!NOTE]`) and opt-in **emoji shortcodes** (`:tada:`).
 - **Extensible.** Add inline and block syntax; your code only runs at the trigger characters you register.
 - **Robust.** `parse` never throws, deep nesting can't overflow the stack, and a seeded fuzzer checks AST invariants and timing.
@@ -433,6 +434,35 @@ error [unknown-directive] line 5, column 1: Unknown directive "map" (known direc
 - `directiveJsonSchema(spec)` gives a directive's attributes as JSON Schema (`enum`, `default`, `required`, `additionalProperties`), for tool or structured-output definitions.
 - Test your examples with the parser that describes them, e.g. `expect(md.parse(example).diagnostics).toEqual([])`. A wrong example teaches the model wrong syntax.
 - Directives fit things your app does with the answer afterwards. When the model needs a result back before it can go on writing, such as fetching data, use your model API's tool calling.
+
+### Streaming
+
+Reparsing the whole reply on every chunk is quadratic over the response. A stream parses each finished top-level block once and reparses only what comes after:
+
+```ts
+const stream = md.stream();
+for await (const chunk of reply) {
+  stream.write(chunk);
+  const { tree, stable } = stream.flush(); // e.g. once per animation frame
+  show(tree, stable);
+}
+const { tree, diagnostics } = stream.end();
+```
+
+- Every update is exactly what `md.parse` gives for the source so far, however it was chunked.
+- `tree.children` before `stable` are final: later updates reuse the same objects, so render each once and cache by identity. The block after them is still provisional.
+- A block becomes final once the first line of the next top-level block is complete. An incomplete line can still turn out to continue an earlier block: "\`\`\`" opens a fence, "\`\`\`a\`" doesn't.
+- Link reference definitions and footnotes can change any earlier block. Once the document has either, every flush parses the whole source and `stable` is 0.
+- Directive transforms of unfinished blocks run again on each flush, and their `ctx.tree` holds only the blocks being parsed, not the whole document.
+- One block that keeps growing, such as a long code fence, is still reparsed on every flush.
+
+Caching rendered HTML per block:
+
+```ts
+const html = new WeakMap<Block, string>();
+const render = (block: Block) =>
+  html.get(block) ?? (html.set(block, toHtml({ ...tree, children: [block] })), html.get(block)!);
+```
 
 ## Conformance
 

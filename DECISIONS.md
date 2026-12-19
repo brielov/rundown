@@ -329,6 +329,13 @@ We mirror the limits of the spec's reference implementation. None of them change
 - **`formatDiagnostics`:** document order (the registry emits in reverse), `severity [code] line L, column C: message`, then the source line it starts on, cut to `maxExcerpt` around the range.
 - **JSON Schema:** values are typed as after coercion (`integer`, `boolean`, …); a `custom` schema is a string whose description starts with its `expected`. `additionalProperties` follows `additionalAttributes`.
 
+### S1. Streaming (level 6)
+- **Contract:** every `flush` and `end` result deep-equals `parse` of the source so far, whatever the chunking. `test/stream.test.ts` checks it after every write: spec examples one character at a time, joined examples, fuzz documents and corpus files in random chunks, with and without the registry.
+- **Final blocks:** a top-level block is final once the line that starts the next top-level block is complete. A complete line that starts a block can't become part of an earlier one; an incomplete line can ("\`\`\`" opens a fence, "\`\`\`a\`" continues the paragraph above).
+- **Ranges, not tree surgery:** final blocks are parsed as their own source range (`BlockParser` takes `from` and `to`), and the rest as another. Which blocks are final comes from the block parser's top-level blocks, not from the finished tree, because the registry can remove, replace or (with `unknownDirectives: "text"`) split nodes. Parsing a range up to a line where a new top-level block starts closes its blocks exactly as that line would.
+- **Fallback:** link reference definitions and footnotes resolve across the whole document, so once a parse sees either, the stream parses the whole source on every flush. Seeding a range parse with earlier definitions would remove this; model output rarely has them.
+- **The registry runs per range:** transforms see only that range's tree, and those of unfinished blocks run on every flush. Diagnostics of final ranges are kept, in reverse document order like `parse`.
+
 ### H7. String, text and element renderers (level 6)
 - **`createStringRenderer`:** `text` is the identity by default and `fragment` concatenates. It uses the same `render` walk as everything else; no separate fast path was needed, since `toHtml` on `render` already beats a hand-written walker (see BENCHMARKS.md). `toHtml` is built on it.
 - **`toText`:**
