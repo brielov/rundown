@@ -2,7 +2,7 @@
 // with convert_charrefs=False). Normalizes insignificant HTML differences:
 // whitespace around block tags and inside text, attribute order/case, self-closing tags,
 // and character references (decoded, except for < > & ").
-import { decodeNamedEntity } from "../../src/util/entities.ts";
+import { decodeNamedEntity } from "../v1/util/entities.ts";
 
 const BLOCK_TAGS = new Set([
   "article",

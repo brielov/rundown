@@ -1,4 +1,4 @@
-// Generates src/util/entity-table.ts from the WHATWG named character reference list.
+// Generates src/entity-table.ts from the WHATWG named character reference list.
 // Only `;`-terminated names are kept: CommonMark entity references require the semicolon.
 // Usage: bun scripts/gen-entities.ts
 const res = await fetch("https://html.spec.whatwg.org/entities.json");
@@ -28,5 +28,5 @@ export const ENTITY_VALUES: readonly string[] = ${JSON.stringify(values)};
 /** ${legacy.length} legacy names that may appear without \`;\` (values: same as \`name;\`). */
 export const ENTITY_LEGACY = ${JSON.stringify(legacy.join(","))};
 `;
-await Bun.write("src/util/entity-table.ts", out);
+await Bun.write("src/entity-table.ts", out);
 console.log(`wrote ${names.length} entities`);

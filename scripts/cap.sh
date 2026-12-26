@@ -2,7 +2,7 @@
 # scripts/cap.sh <seconds> <memory> <command…>
 #
 # Runs a command with a wall-clock limit and a hard memory limit, for example
-#   scripts/cap.sh 120 2G bun scripts/v2-oracle.ts --no-gfm
+#   scripts/cap.sh 120 2G bun scripts/oracle.ts --no-gfm
 # Over the time limit the command is stopped (exit 124); over the memory limit it is killed
 # (exit 137). Use it for anything that runs parser code under development: benchmarks, fuzzing,
 # profiles and one-off scripts.

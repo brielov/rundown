@@ -1,0 +1,8 @@
+{
+  "rundown render (browser)": 6900,
+  "rundown render + stream (browser)": 7300,
+  "rundown render + directives (browser)": 7650,
+  "rundown render + stream + directives (browser)": 8050,
+  "rundown render + autolink (browser)": 8100,
+  "rundown render": 19000
+}

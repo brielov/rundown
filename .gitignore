@@ -33,14 +33,11 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Finder (MacOS) folder config
 .DS_Store
 
-# benchmark bundle for Node
-bench/.bench.node.mjs
-bench/.node-smoke.mjs
-bench/profile/.node.mjs
 bench/.profiles/
 
 # python bytecode (test/vendor/normalize.py)
 __pycache__/
 
-# v2 measurement scratch files (bench/v2/size.ts)
-bench/v2/.tmp/
+
+# measurement scratch files (bench/size.ts)
+bench/.tmp/
