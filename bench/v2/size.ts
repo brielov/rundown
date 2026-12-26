@@ -12,10 +12,45 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const tmpDir = fileURLToPath(new URL("./.tmp/", import.meta.url));
 const check = process.argv.includes("--check");
 
-const entries: { name: string; source: string }[] = [
+// Resolves the v2 entity table to the DOM decoder, as a browser build would.
+const domEntities = {
+  name: "dom-entities",
+  setup(build: { onResolve: (...args: any[]) => void }) {
+    build.onResolve({ filter: /entities\.ts$/ }, (args: { importer: string }) =>
+      args.importer.includes("/src/v2/") ? { path: root + "src/v2/entities.dom.ts" } : undefined,
+    );
+  },
+};
+
+const entries: { name: string; source: string; plugins?: unknown[] }[] = [
   {
     name: "rundown v2 render",
     source: `import { render } from ${JSON.stringify(root + "src/v2/index.ts")};\nconsole.log(render);\n`,
+  },
+  {
+    name: "rundown v2 render (browser)",
+    source: `import { render } from ${JSON.stringify(root + "src/v2/index.ts")};\nconsole.log(render);\n`,
+    plugins: [domEntities],
+  },
+  {
+    name: "rundown v2 render + autolink (browser)",
+    source: `import { render } from ${JSON.stringify(root + "src/v2/index.ts")};\nimport ${JSON.stringify(root + "src/v2/autolink.ts")};\nconsole.log(render);\n`,
+    plugins: [domEntities],
+  },
+  {
+    name: "rundown v2 render + stream (browser)",
+    source: `import { render } from ${JSON.stringify(root + "src/v2/index.ts")};\nimport { stream } from ${JSON.stringify(root + "src/v2/stream.ts")};\nconsole.log(render, stream);\n`,
+    plugins: [domEntities],
+  },
+  {
+    name: "rundown v2 render + directives (browser)",
+    source: `import { render } from ${JSON.stringify(root + "src/v2/index.ts")};\nimport { directive } from ${JSON.stringify(root + "src/v2/directives.ts")};\nconsole.log(render, directive);\n`,
+    plugins: [domEntities],
+  },
+  {
+    name: "rundown v2 render + stream + directives (browser)",
+    source: `import { render } from ${JSON.stringify(root + "src/v2/index.ts")};\nimport { stream } from ${JSON.stringify(root + "src/v2/stream.ts")};\nimport { directive } from ${JSON.stringify(root + "src/v2/directives.ts")};\nconsole.log(render, stream, directive);\n`,
+    plugins: [domEntities],
   },
   {
     name: "rundown v1 parse+toHtml",
@@ -45,7 +80,10 @@ const entries: { name: string; source: string }[] = [
 
 type Result = { name: string; min?: number; gzip?: number; brotli?: number; error?: string };
 
-async function measure(entry: { name: string; source: string }, index: number): Promise<Result> {
+async function measure(
+  entry: { name: string; source: string; plugins?: unknown[] },
+  index: number,
+): Promise<Result> {
   const file = `${tmpDir}entry-${index}.ts`;
   await Bun.write(file, entry.source);
   try {
@@ -54,6 +92,7 @@ async function measure(entry: { name: string; source: string }, index: number): 
       minify: true,
       target: "browser",
       format: "esm",
+      plugins: (entry.plugins ?? []) as never[],
     });
     if (!build.success || build.outputs.length === 0) {
       const message = build.logs.map((log) => log.message).join("; ");
@@ -116,6 +155,17 @@ if (check) {
     else if (r.gzip! > budget)
       failures.push(`${name}: ${fmt(r.gzip!)} gzip bytes exceeds budget of ${fmt(budget)}`);
   }
+  // The claim itself: the core is smaller than every other library measured here, in each column.
+  const core = results.find((x) => x.name === "rundown v2 render (browser)");
+  if (core && !core.error)
+    for (const r of results) {
+      if (r.error || r.name.startsWith("rundown")) continue;
+      for (const column of ["min", "gzip", "brotli"] as const)
+        if (core[column]! >= r[column]!)
+          failures.push(
+            `${core.name}: ${fmt(core[column]!)} ${column} bytes is not below ${r.name} at ${fmt(r[column]!)}`,
+          );
+    }
   if (failures.length > 0) {
     console.error("\nBudget check failed:");
     for (const f of failures) console.error(`  ${f}`);

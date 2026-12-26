@@ -25,7 +25,9 @@
     "LICENSE"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/v2/autolink.ts"
+  ],
   "module": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

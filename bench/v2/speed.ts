@@ -46,9 +46,20 @@ function syntheticChat(targetLength: number): string {
   return parts.join("");
 }
 
+/** The first window of `size` characters that starts a line and holds no raw HTML ("<"). */
+function proseWindow(text: string, size: number): string {
+  for (let at = 0; at >= 0 && at + size <= text.length; at = text.indexOf("\n", at) + 1 || -1) {
+    const lt = text.indexOf("<", at);
+    if (lt < 0 || lt >= at + size) return text.slice(at, at + size);
+    at = lt;
+  }
+  return text.slice(0, size);
+}
+
 const inputs = [
   { name: "corpus", text: corpusText },
   { name: "small", text: corpusText.slice(0, 2000) },
+  { name: "small prose", text: proseWindow(corpusText, 2000) },
   { name: "chat", text: syntheticChat(32 * 1024) },
 ];
 
@@ -71,22 +82,27 @@ if (typeof Bun !== "undefined" && typeof Bun.markdown?.html === "function") {
 
 type Measurement = { mbPerSecond: number; microseconds: number };
 
+// JavaScript engines concatenate strings lazily. Reading one character makes them finish the
+// job, as any real use of the result would; without it the engines that build their output by
+// concatenation are timed before their work is done.
+const flat = (html: unknown) => (typeof html === "string" ? html.charCodeAt(html.length - 1) : 0);
+
 // Returns null when the engine fails or produces no output for non-empty input.
 function measure(engine: Engine, src: string): Measurement | null {
   try {
     const first = engine.run(src);
     if (typeof first !== "string" || (first === "" && src.length > 0)) return null;
-    for (let i = 1; i < WARMUP_CALLS; i++) engine.run(src);
+    for (let i = 1; i < WARMUP_CALLS; i++) flat(engine.run(src));
 
     const warmStart = performance.now();
-    for (let i = 0; i < WARMUP_CALLS; i++) engine.run(src);
+    for (let i = 0; i < WARMUP_CALLS; i++) flat(engine.run(src));
     const estimate = (performance.now() - warmStart) / WARMUP_CALLS;
     const iterations = Math.max(1, Math.round(ROUND_MS / Math.max(estimate, 1e-6)));
 
     let best = Infinity;
     for (let round = 0; round < ROUNDS; round++) {
       const start = performance.now();
-      for (let i = 0; i < iterations; i++) engine.run(src);
+      for (let i = 0; i < iterations; i++) flat(engine.run(src));
       best = Math.min(best, (performance.now() - start) / iterations);
     }
     const seconds = best / 1000;
